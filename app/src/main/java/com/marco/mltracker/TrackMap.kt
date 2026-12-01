@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -158,7 +159,8 @@ fun TrackMap(
     val zoomed = remember { booleanArrayOf(false) }
 
     AndroidView(
-        modifier = modifier,
+        // senza il taglio la mappa, trascinata, disegna sopra la barra in alto e il pannello
+        modifier = modifier.clipToBounds(),
         factory = {
             map.setOnTouchListener { v, ev ->
                 if (ev.action == MotionEvent.ACTION_DOWN) v.parent?.requestDisallowInterceptTouchEvent(true)
