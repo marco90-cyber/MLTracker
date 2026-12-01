@@ -173,7 +173,7 @@ fun RecordScreen(prefs: AppPrefs, store: TrackStore) {
                         for ((key, label) in MAP_STYLES) {
                             DropdownMenuItem(
                                 text = { Text(if (prefs.mapStyle == key) "✓ $label" else label) },
-                                onClick = { prefs.setMapStyle(key); menuOpen = false }
+                                onClick = { prefs.updateMapStyle(key); menuOpen = false }
                             )
                         }
                     }

@@ -26,17 +26,17 @@ fun SettingsScreen(prefs: AppPrefs) {
                 "Risparmio energia",
                 "Un punto ogni 5 secondi o 10 metri. Vale dalla prossima registrazione.",
                 prefs.saveEnergy
-            ) { prefs.setSaveEnergy(it) }
+            ) { prefs.updateSaveEnergy(it) }
             MLSliderRow(
                 "Precisione minima",
                 "${prefs.maxAccuracy} m",
                 prefs.maxAccuracy.toFloat(), 10f..100f, steps = 8
-            ) { prefs.setMaxAccuracy(it.toInt()) }
+            ) { prefs.updateMaxAccuracy(it.toInt()) }
             MLSwitchRow(
                 "Schermo sempre acceso",
                 "Mentre guardi la schermata Registra",
                 prefs.keepScreenOn
-            ) { prefs.setKeepScreenOn(it) }
+            ) { prefs.updateKeepScreenOn(it) }
         }
         Text(
             "I punti con una precisione peggiore di questo valore vengono scartati.",
@@ -47,10 +47,10 @@ fun SettingsScreen(prefs: AppPrefs) {
         Spacer(Modifier.height(16.dp))
 
         MLGroup("Mappa") {
-            MLChoiceRow("Stile della mappa", MAP_STYLES, prefs.mapStyle) { prefs.setMapStyle(it) }
-            MLSwitchRow("Segui la mia posizione", "La mappa resta centrata su di te", prefs.followMe) { prefs.setFollowMe(it) }
+            MLChoiceRow("Stile della mappa", MAP_STYLES, prefs.mapStyle) { prefs.updateMapStyle(it) }
+            MLSwitchRow("Segui la mia posizione", "La mappa resta centrata su di te", prefs.followMe) { prefs.updateFollowMe(it) }
             MLSwitchRow("Ruota la mappa", "Modalità navigazione: la mappa gira nel senso di marcia", prefs.rotateMap) {
-                prefs.setRotateMap(it)
+                prefs.updateRotateMap(it)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -60,7 +60,7 @@ fun SettingsScreen(prefs: AppPrefs) {
                 "Unità",
                 listOf("metric" to "Chilometri e metri", "imperial" to "Miglia e piedi"),
                 prefs.units
-            ) { prefs.setUnits(it) }
+            ) { prefs.updateUnits(it) }
         }
         Spacer(Modifier.height(16.dp))
 

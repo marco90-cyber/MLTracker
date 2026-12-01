@@ -35,13 +35,13 @@ class AppPrefs private constructor(ctx: Context) {
     var maxAccuracy by mutableStateOf(sp.getInt("maxAccuracy", 50))
         private set
 
-    fun setUnits(v: String) { units = v; sp.edit().putString("units", v).apply() }
-    fun setMapStyle(v: String) { mapStyle = v; sp.edit().putString("mapStyle", v).apply() }
-    fun setSaveEnergy(v: Boolean) { saveEnergy = v; sp.edit().putBoolean("saveEnergy", v).apply() }
-    fun setKeepScreenOn(v: Boolean) { keepScreenOn = v; sp.edit().putBoolean("keepScreenOn", v).apply() }
-    fun setRotateMap(v: Boolean) { rotateMap = v; sp.edit().putBoolean("rotateMap", v).apply() }
-    fun setFollowMe(v: Boolean) { followMe = v; sp.edit().putBoolean("followMe", v).apply() }
-    fun setMaxAccuracy(v: Int) { maxAccuracy = v; sp.edit().putInt("maxAccuracy", v).apply() }
+    fun updateUnits(v: String) { units = v; sp.edit().putString("units", v).apply() }
+    fun updateMapStyle(v: String) { mapStyle = v; sp.edit().putString("mapStyle", v).apply() }
+    fun updateSaveEnergy(v: Boolean) { saveEnergy = v; sp.edit().putBoolean("saveEnergy", v).apply() }
+    fun updateKeepScreenOn(v: Boolean) { keepScreenOn = v; sp.edit().putBoolean("keepScreenOn", v).apply() }
+    fun updateRotateMap(v: Boolean) { rotateMap = v; sp.edit().putBoolean("rotateMap", v).apply() }
+    fun updateFollowMe(v: Boolean) { followMe = v; sp.edit().putBoolean("followMe", v).apply() }
+    fun updateMaxAccuracy(v: Int) { maxAccuracy = v; sp.edit().putInt("maxAccuracy", v).apply() }
 
     companion object {
         @Volatile private var instance: AppPrefs? = null
