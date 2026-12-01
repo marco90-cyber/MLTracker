@@ -139,8 +139,8 @@ fun DetailScreen(
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Column {
-                LineChart("Velocità (km/h)", speedSeries, { String.format("%.0f", it) })
-                LineChart("Quota (m)", altSeries, { String.format("%.0f", it) })
+                LineChart("Velocità (km/h)", speedSeries)
+                LineChart("Quota (m)", altSeries)
             }
         }
         Spacer(Modifier.height(16.dp))
