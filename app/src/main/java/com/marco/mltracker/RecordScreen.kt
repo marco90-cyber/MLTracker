@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,6 +32,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -186,26 +190,28 @@ fun RecordScreen(
         // ---------------------------------------------------------------- barra in alto
         Surface(color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menu") }
+                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = cs.onPrimaryContainer) }
                 OutlinedButton(
                     onClick = { showStats = !showStats },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onPrimaryContainer),
-                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(40.dp)
                 ) {
-                    GlyphIcon(Glyph.STATS, size = 20.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("STATISTICHE", letterSpacing = 1.5.sp, fontWeight = FontWeight.Medium)
+                    GlyphIcon(Glyph.STATS, tint = cs.onPrimaryContainer, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("STATISTICHE", fontSize = 12.sp, letterSpacing = 0.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = {
                     if (idle) Toast.makeText(ctx, "Avvia la registrazione per aggiungere un punto", Toast.LENGTH_SHORT).show()
                     else showPoi = true
-                }) { GlyphIcon(Glyph.PIN_PLUS) }
+                }) { GlyphIcon(Glyph.PIN_PLUS, tint = cs.onPrimaryContainer) }
                 Box {
-                    IconButton(onClick = { layersOpen = true }) { GlyphIcon(Glyph.LAYERS) }
+                    IconButton(onClick = { layersOpen = true }) { GlyphIcon(Glyph.LAYERS, tint = cs.onPrimaryContainer) }
                     DropdownMenu(expanded = layersOpen, onDismissRequest = { layersOpen = false }) {
                         for ((key, label) in MAP_STYLES) {
                             DropdownMenuItem(
@@ -216,7 +222,7 @@ fun RecordScreen(
                     }
                 }
                 Box {
-                    IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Altro") }
+                    IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer) }
                     DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                         DropdownMenuItem(text = { Text("Tracce") }, onClick = { moreOpen = false; onTracks() })
                         DropdownMenuItem(text = { Text("Impostazioni") }, onClick = { moreOpen = false; onSettings() })
@@ -297,6 +303,9 @@ fun RecordScreen(
                         )
                     }
                     GpsChip(fixAt, satsUsed, satsTotal) { gpsInfo = true }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onTracks) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Tracce") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Impostazioni") }
                 }
                 if (expanded) {
                     Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
