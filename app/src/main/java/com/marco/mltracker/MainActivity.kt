@@ -105,6 +105,11 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
     BackHandler(enabled = detailId != null) { detailId = null }
     BackHandler(enabled = detailId == null && tab != 0) { tab = 0 }
 
+    if (!prefs.onboarded) {
+        WelcomeScreen(prefs)
+        return
+    }
+
     Column(Modifier.fillMaxSize()) {
         val showBar = detailId == null
         Box(

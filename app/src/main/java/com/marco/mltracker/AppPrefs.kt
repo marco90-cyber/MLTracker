@@ -35,6 +35,12 @@ class AppPrefs private constructor(ctx: Context) {
     var maxAccuracy by mutableStateOf(sp.getInt("maxAccuracy", 50))
         private set
 
+    /** Il benvenuto con la richiesta dei permessi si vede solo la prima volta. */
+    var onboarded by mutableStateOf(sp.getBoolean("onboarded", false))
+        private set
+
+    fun markOnboarded() { onboarded = true; sp.edit().putBoolean("onboarded", true).apply() }
+
     fun updateUnits(v: String) { units = v; sp.edit().putString("units", v).apply() }
     fun updateMapStyle(v: String) { mapStyle = v; sp.edit().putString("mapStyle", v).apply() }
     fun updateSaveEnergy(v: Boolean) { saveEnergy = v; sp.edit().putBoolean("saveEnergy", v).apply() }
