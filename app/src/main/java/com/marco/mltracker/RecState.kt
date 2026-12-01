@@ -22,7 +22,9 @@ data class RecSnapshot(
     val lastAcc: Float = -1f,
     val satsUsed: Int = 0,
     val satsTotal: Int = 0,
-    val hasFix: Boolean = false
+    val hasFix: Boolean = false,
+    /** Quando (System.currentTimeMillis) è arrivato l'ultimo segnale GPS; 0 = mai. */
+    val lastFixAt: Long = 0
 ) {
     fun elapsedMs(): Long =
         accumMs + if (status == RecStatus.RECORDING && resumedAt > 0) SystemClock.elapsedRealtime() - resumedAt else 0L

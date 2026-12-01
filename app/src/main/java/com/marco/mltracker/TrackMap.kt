@@ -24,6 +24,7 @@ import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.ScaleBarOverlay
 import java.io.File
 
 /** Stili di mappa: nome interno e testo. */
@@ -116,6 +117,9 @@ fun TrackMap(
     bearing: Float = Float.NaN,
     fitTrack: Boolean = false,
     showEnds: Boolean = false,
+    scaleBar: Boolean = false,
+    imperial: Boolean = false,
+    onMapReady: ((MapView) -> Unit)? = null,
     onUserMoved: (() -> Unit)? = null
 ) {
     val ctx = LocalContext.current
@@ -161,6 +165,7 @@ fun TrackMap(
                 if (ev.action == MotionEvent.ACTION_MOVE) onUserMoved?.invoke()
                 false
             }
+            onMapReady?.invoke(map)
             map
         },
         update = { m ->
@@ -211,6 +216,15 @@ fun TrackMap(
                     m.controller.setCenter(GeoPoint(myLat, myLon))
                 }
                 if (follow) m.controller.setCenter(GeoPoint(myLat, myLon))
+            }
+            if (scaleBar) {
+                val sb = ScaleBarOverlay(m)
+                sb.setAlignBottom(true)
+                sb.setScaleBarOffset((12 * density).toInt(), (12 * density).toInt())
+                sb.setUnitsOfMeasure(
+                    if (imperial) ScaleBarOverlay.UnitsOfMeasure.imperial else ScaleBarOverlay.UnitsOfMeasure.metric
+                )
+                m.overlays.add(sb)
             }
             m.mapOrientation = if (rotate && !bearing.isNaN()) -bearing else 0f
 

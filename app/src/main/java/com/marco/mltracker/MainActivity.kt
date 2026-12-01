@@ -10,19 +10,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.marco.mltheme.MLTheme
 import kotlinx.coroutines.launch
 
@@ -110,13 +111,45 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        val showBar = detailId == null
-        Box(
-            Modifier.weight(1f).fillMaxSize().then(
-                if (showBar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier
-            )
-        ) {
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        // il trascinamento dal bordo è tolto: sulla mappa darebbe fastidio, si apre dal tasto menu
+        gesturesEnabled = drawerState.isOpen,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    "MLTracker",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(if (snap.status == RecStatus.IDLE) "Registra" else "Registrazione in corso") },
+                    icon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                    selected = tab == 0 && detailId == null,
+                    onClick = { tab = 0; detailId = null; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Tracce") },
+                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                    selected = tab == 1 && detailId == null,
+                    onClick = { tab = 1; detailId = null; listVersion++; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Impostazioni") },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    selected = tab == 2 && detailId == null,
+                    onClick = { tab = 2; detailId = null; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+        }
+    ) {
+        Box(Modifier.fillMaxSize()) {
             val d = detailId
             if (d != null) {
                 DetailScreen(
@@ -125,32 +158,19 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
                     onChanged = { listVersion++ }
                 )
             } else when (tab) {
-                0 -> RecordScreen(prefs, store)
+                0 -> RecordScreen(
+                    prefs, store,
+                    onMenu = { scope.launch { drawerState.open() } },
+                    onTracks = { tab = 1; listVersion++ },
+                    onSettings = { tab = 2 }
+                )
                 1 -> TracksScreen(
                     prefs = prefs, store = store, listVersion = listVersion,
+                    onBack = { tab = 0 },
                     onChanged = { listVersion++ },
                     onOpen = { detailId = it }
                 )
-                else -> SettingsScreen(prefs)
-            }
-        }
-        if (showBar) {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.Place, contentDescription = null) },
-                    label = { Text(if (snap.status == RecStatus.IDLE) "Registra" else "In corso") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1; listVersion++ },
-                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
-                    label = { Text("Tracce") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    label = { Text("Impostazioni") }
-                )
+                else -> SettingsScreen(prefs, onBack = { tab = 0 })
             }
         }
     }

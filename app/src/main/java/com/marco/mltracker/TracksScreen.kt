@@ -56,7 +56,7 @@ suspend fun importUri(ctx: Context, store: TrackStore, uri: Uri): Long? = withCo
 }
 
 @Composable
-fun TracksScreen(prefs: AppPrefs, store: TrackStore, listVersion: Int, onChanged: () -> Unit, onOpen: (Long) -> Unit) {
+fun TracksScreen(prefs: AppPrefs, store: TrackStore, listVersion: Int, onBack: () -> Unit, onChanged: () -> Unit, onOpen: (Long) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val tracks by produceState(emptyList<TrackInfo>(), listVersion) {
@@ -78,7 +78,7 @@ fun TracksScreen(prefs: AppPrefs, store: TrackStore, listVersion: Int, onChanged
 
     MLSettingsScaffold(
         title = "Tracce",
-        onBack = null,
+        onBack = onBack,
         actions = {
             IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
                 Icon(Icons.Filled.Add, contentDescription = "Importa GPX, KML o KMZ")

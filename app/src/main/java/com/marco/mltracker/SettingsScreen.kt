@@ -16,8 +16,8 @@ import com.marco.mltheme.MLSwitchRow
 import com.marco.mltheme.MLThemeSettingsGroup
 
 @Composable
-fun SettingsScreen(prefs: AppPrefs) {
-    MLSettingsScaffold(title = "Impostazioni", onBack = null) {
+fun SettingsScreen(prefs: AppPrefs, onBack: () -> Unit) {
+    MLSettingsScaffold(title = "Impostazioni", onBack = onBack) {
         MLThemeSettingsGroup()
         Spacer(Modifier.height(16.dp))
 

@@ -4,29 +4,44 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,66 +50,100 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
 
 private fun hasLocationPermission(ctx: Context) =
     ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-/** Posizione "a vuoto" (senza registrare) per vedere dove sono sulla mappa. */
+/** Posizione e satelliti letti a vuoto (senza registrare). */
+data class IdleGps(val loc: Location? = null, val used: Int = 0, val total: Int = 0)
+
 @SuppressLint("MissingPermission")
 @Composable
-private fun rememberIdleLocation(enabled: Boolean, granted: Boolean): androidx.compose.runtime.State<Location?> {
+private fun rememberIdleGps(enabled: Boolean, granted: Boolean): State<IdleGps> {
     val ctx = LocalContext.current
-    val state = remember { mutableStateOf<Location?>(null) }
+    val state = remember { mutableStateOf(IdleGps()) }
     DisposableEffect(enabled, granted) {
         var listener: LocationListener? = null
+        var cb: GnssStatus.Callback? = null
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         if (enabled && granted) {
             val l = object : LocationListener {
-                override fun onLocationChanged(location: Location) { state.value = location }
+                override fun onLocationChanged(location: Location) { state.value = state.value.copy(loc = location) }
                 @Deprecated("Deprecated in Java")
                 override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
                 override fun onProviderEnabled(provider: String) {}
                 override fun onProviderDisabled(provider: String) {}
             }
             try {
-                state.value = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, l, Looper.getMainLooper())
+                state.value = state.value.copy(loc = last)
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, l, Looper.getMainLooper())
                 listener = l
+                val g = object : GnssStatus.Callback() {
+                    override fun onSatelliteStatusChanged(status: GnssStatus) {
+                        var used = 0
+                        for (i in 0 until status.satelliteCount) if (status.usedInFix(i)) used++
+                        state.value = state.value.copy(used = used, total = status.satelliteCount)
+                    }
+                }
+                @Suppress("DEPRECATION")
+                lm.registerGnssStatusCallback(g, Handler(Looper.getMainLooper()))
+                cb = g
             } catch (_: Exception) {}
         }
-        onDispose { listener?.let { try { lm.removeUpdates(it) } catch (_: Exception) {} } }
+        onDispose {
+            listener?.let { try { lm.removeUpdates(it) } catch (_: Exception) {} }
+            cb?.let { try { lm.unregisterGnssStatusCallback(it) } catch (_: Exception) {} }
+        }
     }
     return state
 }
 
+private val RecRed = Color(0xFFC62828)
+
 @Composable
-fun RecordScreen(prefs: AppPrefs, store: TrackStore) {
+fun RecordScreen(
+    prefs: AppPrefs,
+    store: TrackStore,
+    onMenu: () -> Unit,
+    onTracks: () -> Unit,
+    onSettings: () -> Unit
+) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val snap by RecState.state.collectAsState()
     var granted by remember { mutableStateOf(hasLocationPermission(ctx)) }
     var pendingStart by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(prefs.followMe) }
     var showPoi by remember { mutableStateOf(false) }
     var poiVersion by remember { mutableIntStateOf(0) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var tick by remember { mutableLongStateOf(0L) }
+    var layersOpen by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(true) }
+    var gpsInfo by remember { mutableStateOf(false) }
+    var confirmStop by remember { mutableStateOf(false) }
+    var mapRef by remember { mutableStateOf<MapView?>(null) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         granted = res[Manifest.permission.ACCESS_FINE_LOCATION] == true || hasLocationPermission(ctx)
@@ -113,120 +162,211 @@ fun RecordScreen(prefs: AppPrefs, store: TrackStore) {
         }
     }
 
-    // il tempo scorre mentre registra
-    LaunchedEffect(snap.status) {
-        while (snap.status == RecStatus.RECORDING) {
-            tick = SystemClock.elapsedRealtime()
-            delay(500)
-        }
-    }
-
     val idle = snap.status == RecStatus.IDLE
-    val idleLoc by rememberIdleLocation(enabled = idle, granted = granted)
+    val gps by rememberIdleGps(enabled = idle, granted = granted)
+    val loc = gps.loc
 
     val points = remember(snap.version) { RecState.snapshotPoints() }
     val stats = remember(snap.version) { Stats.compute(points) }
     val pois = remember(snap.trackId, poiVersion) { if (snap.trackId != 0L) store.pois(snap.trackId) else emptyList() }
 
-    val myLat = if (idle) idleLoc?.latitude ?: Double.NaN else snap.lastLat
-    val myLon = if (idle) idleLoc?.longitude ?: Double.NaN else snap.lastLon
-    val bearing = if (idle) (if (idleLoc?.hasBearing() == true) idleLoc!!.bearing else Float.NaN) else snap.lastBearing
-    val speedMs = if (idle) (if (idleLoc?.hasSpeed() == true) idleLoc!!.speed.toDouble() else 0.0) else snap.lastSpeed.toDouble()
-    val accuracy = if (idle) (if (idleLoc?.hasAccuracy() == true) idleLoc!!.accuracy else -1f) else snap.lastAcc
+    val myLat = if (idle) loc?.latitude ?: Double.NaN else snap.lastLat
+    val myLon = if (idle) loc?.longitude ?: Double.NaN else snap.lastLon
+    val bearing = if (idle) (if (loc != null && loc.hasBearing()) loc.bearing else Float.NaN) else snap.lastBearing
+    val speedMs = if (idle) (if (loc != null && loc.hasSpeed()) loc.speed.toDouble() else 0.0) else snap.lastSpeed.toDouble()
+    val accuracy = if (idle) (if (loc != null && loc.hasAccuracy()) loc.accuracy else -1f) else snap.lastAcc
+    val altitude = if (idle) (if (loc != null && loc.hasAltitude()) loc.altitude else Double.NaN)
+    else (points.lastOrNull()?.alt ?: Double.NaN)
+    val fixAt = if (idle) (loc?.time ?: 0L) else snap.lastFixAt
+    val satsUsed = if (idle) gps.used else snap.satsUsed
+    val satsTotal = if (idle) gps.total else snap.satsTotal
 
-    Box(Modifier.fillMaxSize()) {
-        TrackMap(
-            modifier = Modifier.fillMaxSize(),
-            style = prefs.mapStyle,
-            points = points,
-            pois = pois,
-            version = snap.version,
-            myLat = myLat, myLon = myLon,
-            follow = follow, rotate = prefs.rotateMap, bearing = bearing,
-            onUserMoved = { follow = false }
-        )
+    Column(Modifier.fillMaxSize()) {
 
-        // in alto: stato del GPS e comandi della mappa
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    val gps = when {
-                        !granted -> "Permesso posizione mancante"
-                        accuracy >= 0 -> "GPS · ±" + Format.length(accuracy.toDouble(), prefs.units)
-                        else -> "In attesa del segnale GPS…"
-                    }
-                    Text(gps, style = MaterialTheme.typography.labelLarge)
-                    if (!idle && snap.satsTotal > 0) {
-                        Text("Satelliti: ${snap.satsUsed}/${snap.satsTotal}", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+        // ---------------------------------------------------------------- barra in alto
+        Surface(color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menu") }
+                OutlinedButton(
+                    onClick = { showStats = !showStats },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onPrimaryContainer),
+                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f))
+                ) {
+                    GlyphIcon(Glyph.STATS, size = 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("STATISTICHE", letterSpacing = 1.5.sp, fontWeight = FontWeight.Medium)
                 }
-            }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = {
+                    if (idle) Toast.makeText(ctx, "Avvia la registrazione per aggiungere un punto", Toast.LENGTH_SHORT).show()
+                    else showPoi = true
+                }) { GlyphIcon(Glyph.PIN_PLUS) }
                 Box {
-                    FilledTonalButton(onClick = { menuOpen = true }) { Text("Mappa") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    IconButton(onClick = { layersOpen = true }) { GlyphIcon(Glyph.LAYERS) }
+                    DropdownMenu(expanded = layersOpen, onDismissRequest = { layersOpen = false }) {
                         for ((key, label) in MAP_STYLES) {
                             DropdownMenuItem(
                                 text = { Text(if (prefs.mapStyle == key) "✓ $label" else label) },
-                                onClick = { prefs.updateMapStyle(key); menuOpen = false }
+                                onClick = { prefs.updateMapStyle(key); layersOpen = false }
                             )
                         }
                     }
                 }
-                if (!follow) {
-                    FilledTonalButton(onClick = { follow = true }) { Text("Centra") }
+                Box {
+                    IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Altro") }
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(text = { Text("Tracce") }, onClick = { moreOpen = false; onTracks() })
+                        DropdownMenuItem(text = { Text("Impostazioni") }, onClick = { moreOpen = false; onSettings() })
+                    }
                 }
             }
         }
 
-        // in basso: velocità e comandi
-        Surface(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 2.dp
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(Format.speedValue(speedMs, prefs.units), fontSize = 52.sp, fontWeight = FontWeight.Bold)
-                    Text(Format.speedUnit(prefs.units), style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 10.dp))
+        // ---------------------------------------------------------------- mappa
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            TrackMap(
+                modifier = Modifier.fillMaxSize(),
+                style = prefs.mapStyle,
+                points = points,
+                pois = pois,
+                version = snap.version,
+                myLat = myLat, myLon = myLon,
+                follow = follow, rotate = prefs.rotateMap, bearing = bearing,
+                scaleBar = true, imperial = prefs.units == "imperial",
+                onMapReady = { mapRef = it },
+                onUserMoved = { follow = false }
+            )
+
+            // zoom e mirino
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MapButton(onClick = { mapRef?.controller?.zoomIn() }) {
+                    Text("+", fontSize = 26.sp, fontWeight = FontWeight.Medium)
                 }
-                // la lettura di "tick" fa ridisegnare il tempo ogni mezzo secondo
-                @Suppress("UNUSED_VARIABLE") val t = tick
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Metric("Distanza", Format.distance(stats.distanceM, prefs.units))
-                    Metric("Tempo", Format.duration(snap.elapsedMs()))
-                    Metric("Media", if (stats.hasTime) Format.speed(stats.avgSpeed, prefs.units) else "–")
-                    Metric("Quota", Format.altitude(points.lastOrNull()?.alt ?: Double.NaN, prefs.units))
+                MapButton(onClick = { mapRef?.controller?.zoomOut() }) {
+                    Text("−", fontSize = 26.sp, fontWeight = FontWeight.Medium)
                 }
+                MapButton(onClick = {
+                    follow = true
+                    if (!myLat.isNaN() && !myLon.isNaN()) mapRef?.controller?.animateTo(GeoPoint(myLat, myLon))
+                }) { GlyphIcon(Glyph.LOCATE, tint = if (follow) cs.primary else cs.onSurface, size = 26.dp) }
+            }
+
+            // pulsanti di registrazione
+            Column(
+                Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 when (snap.status) {
-                    RecStatus.IDLE -> Button(
-                        onClick = { requestAndStart() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Avvia registrazione") }
-                    RecStatus.RECORDING -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_PAUSE) },
-                            modifier = Modifier.weight(1f)) { Text("Pausa") }
-                        OutlinedButton(onClick = { showPoi = true }, modifier = Modifier.weight(1f)) { Text("Punto") }
-                        Button(onClick = { RecordingService.send(ctx, RecordingService.ACTION_STOP) },
-                            modifier = Modifier.weight(1f)) { Text("Stop") }
+                    RecStatus.IDLE -> RecFab(Glyph.REC) { requestAndStart() }
+                    RecStatus.RECORDING -> {
+                        MapButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_PAUSE) }) {
+                            GlyphIcon(Glyph.PAUSE, tint = cs.onSurface, size = 26.dp)
+                        }
+                        RecFab(Glyph.STOP) { confirmStop = true }
                     }
-                    RecStatus.PAUSED -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { RecordingService.send(ctx, RecordingService.ACTION_RESUME) },
-                            modifier = Modifier.weight(1f)) { Text("Riprendi") }
-                        OutlinedButton(onClick = { showPoi = true }, modifier = Modifier.weight(1f)) { Text("Punto") }
-                        FilledTonalButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_STOP) },
-                            modifier = Modifier.weight(1f)) { Text("Stop") }
+                    RecStatus.PAUSED -> {
+                        MapButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_RESUME) }) {
+                            GlyphIcon(Glyph.PLAY, tint = cs.onSurface, size = 26.dp)
+                        }
+                        RecFab(Glyph.STOP) { confirmStop = true }
+                    }
+                }
+            }
+
+            // statistiche in tempo reale
+            if (showStats) {
+                LiveStats(snap, stats, prefs, Modifier.align(Alignment.TopCenter).padding(12.dp))
+            }
+        }
+
+        // ---------------------------------------------------------------- pannello in basso
+        Surface(color = cs.surfaceContainer, tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { expanded = !expanded }) {
+                        Icon(
+                            if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                            contentDescription = if (expanded) "Comprimi" else "Espandi"
+                        )
+                    }
+                    GpsChip(fixAt, satsUsed, satsTotal) { gpsInfo = true }
+                }
+                if (expanded) {
+                    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
+                        Column(Modifier.weight(1.4f)) {
+                            Label("VELOCITÀ")
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(Format.speedValue(speedMs, prefs.units), fontSize = 52.sp, fontWeight = FontWeight.Bold)
+                                Text(Format.speedUnit(prefs.units), style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Label("ALTITUDINE")
+                            Text(Format.altitude(altitude, prefs.units), style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Label("AZIMUT")
+                            Text(if (bearing.isNaN()) "--°" else "${bearing.toInt()}°",
+                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 8.dp))
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outlineVariant)
+                    Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlyphIcon(Glyph.LOCATE, tint = cs.onSurfaceVariant, size = 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (myLat.isNaN()) "-- , --" else Format.coords(myLat, myLon),
+                            style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant
+                        )
                     }
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------- finestre
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Terminare la registrazione?") },
+            text = { Text("La traccia viene salvata e la trovi nell'elenco Tracce.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmStop = false
+                    RecordingService.send(ctx, RecordingService.ACTION_STOP)
+                }) { Text("Termina") }
+            },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Continua a registrare") } }
+        )
+    }
+
+    if (gpsInfo) {
+        AlertDialog(
+            onDismissRequest = { gpsInfo = false },
+            title = { Text("Segnale GPS") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Fonte: GPS del telefono")
+                    Text(
+                        if (accuracy >= 0) "Precisione: ±" + Format.length(accuracy.toDouble(), prefs.units)
+                        else "Precisione: non disponibile"
+                    )
+                    Text("Satelliti: $satsUsed in uso su $satsTotal visibili")
+                    if (!granted) Text("Manca il permesso di posizione: attivalo dalle impostazioni di Android.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { gpsInfo = false }) { Text("Chiudi") } }
+        )
     }
 
     if (showPoi) {
@@ -264,9 +404,97 @@ fun RecordScreen(prefs: AppPrefs, store: TrackStore) {
 }
 
 @Composable
-private fun Metric(label: String, value: String) {
+private fun Label(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Tasto tondo sopra la mappa. */
+@Composable
+private fun MapButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 4.dp,
+        modifier = Modifier.size(48.dp)
+    ) { Box(contentAlignment = Alignment.Center) { content() } }
+}
+
+/** Tasto rosso grande: REC o Stop. */
+@Composable
+private fun RecFab(kind: Glyph, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = RecRed,
+        shadowElevation = 6.dp,
+        modifier = Modifier.size(64.dp)
+    ) { Box(contentAlignment = Alignment.Center) { GlyphIcon(kind, tint = Color.White, size = 36.dp) } }
+}
+
+/** Pillola con lo stato del segnale: FIX / NESSUN FIX e satelliti in uso su visibili. */
+@Composable
+private fun GpsChip(fixAt: Long, used: Int, total: Int, onClick: () -> Unit) {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) { value = System.currentTimeMillis(); delay(1000) }
+    }
+    val fix = fixAt > 0 && now - fixAt < 15000
+    val color = if (fix) Color(0xFF43A047) else Color(0xFFFB8C00)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.7f))
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (fix) "FIX" else "NESSUN FIX", color = color, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Spacer(Modifier.width(10.dp))
+            Text("$used/$total", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Filled.Info, contentDescription = "Dettagli", tint = color, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** Riquadro "Statistiche" sopra la mappa, aggiornato mentre registri. */
+@Composable
+private fun LiveStats(snap: RecSnapshot, stats: TrackStats, prefs: AppPrefs, modifier: Modifier) {
+    val elapsed by produceState(snap.elapsedMs(), snap.status, snap.accumMs, snap.resumedAt) {
+        while (true) { value = snap.elapsedMs(); delay(500) }
+    }
+    val u = prefs.units
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Cell("Distanza", Format.distance(stats.distanceM, u))
+                Cell("Tempo", Format.duration(elapsed))
+                Cell("In movimento", if (stats.hasTime) Format.duration(stats.movingMs) else "–")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Cell("Vel. max", if (stats.hasTime) Format.speed(stats.maxSpeed, u) else "–")
+                Cell("Vel. media", if (stats.hasTime) Format.speed(stats.avgSpeed, u) else "–")
+                Cell("Media mov.", if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "–")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Cell("Quota min", Format.altitude(stats.minAlt, u))
+                Cell("Quota max", Format.altitude(stats.maxAlt, u))
+                Cell("Salita / discesa", Format.length(stats.ascent, u) + " / " + Format.length(stats.descent, u))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cell(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
 }

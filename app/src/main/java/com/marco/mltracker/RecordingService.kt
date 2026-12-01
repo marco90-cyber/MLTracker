@@ -173,7 +173,7 @@ class RecordingService : Service() {
         if (s.status != RecStatus.RECORDING) return
         val acc = if (loc.hasAccuracy()) loc.accuracy else -1f
         if (acc > prefs.maxAccuracy) {
-            RecState.set { it.copy(lastAcc = acc, hasFix = true) }
+            RecState.set { it.copy(lastAcc = acc, hasFix = true, lastFixAt = System.currentTimeMillis()) }
             return
         }
         val alt = when {
@@ -195,7 +195,7 @@ class RecordingService : Service() {
                 lastLat = p.lat, lastLon = p.lon,
                 lastBearing = if (loc.hasBearing()) loc.bearing else it.lastBearing,
                 lastSpeed = if (p.speed >= 0) p.speed else 0f,
-                lastAcc = acc, hasFix = true
+                lastAcc = acc, hasFix = true, lastFixAt = System.currentTimeMillis()
             )
         }
         updateNotification()
