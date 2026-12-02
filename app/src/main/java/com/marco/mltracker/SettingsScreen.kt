@@ -347,6 +347,10 @@ private fun InterfaceTab(prefs: AppPrefs) {
     Spacer(Modifier.height(16.dp))
 
     MLGroup("Traccia sulla mappa") {
+        MLSwitchRow(
+            "Colore in base alla velocità", "Dal rosso (lento) al verde (veloce), con la legenda",
+            prefs.speedColors
+        ) { prefs.updateSpeedColors(it) }
         MLChoiceRow("Colore", TRACK_COLORS, prefs.trackColor) { prefs.updateTrackColor(it) }
         MLSliderRow(
             "Spessore", "${prefs.trackWidth}",

@@ -4,7 +4,24 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -149,6 +166,105 @@ private fun drawSegments(points: List<TrackPoint>, limit: Int = 6000): List<List
     return out
 }
 
+
+private const val SPEED_BUCKETS = 16
+
+/** Colore del gradino [b]: dal rosso (lento) al verde (veloce). */
+private fun speedBucketColor(b: Int): Int =
+    Color.HSVToColor(floatArrayOf(120f * (b + 0.5f) / SPEED_BUCKETS, 0.85f, 0.92f))
+
+/** Velocità (m/s) di ogni punto, levigata; NaN dove non si può sapere. */
+private fun pointSpeeds(points: List<TrackPoint>): FloatArray {
+    val raw = FloatArray(points.size) { Float.NaN }
+    val d = FloatArray(1)
+    for (i in points.indices) {
+        val p = points[i]
+        if (p.speed >= 0f) { raw[i] = p.speed; continue }
+        if (i == 0) continue
+        val q = points[i - 1]
+        if (q.seg != p.seg || p.t <= 0L || q.t <= 0L || p.t <= q.t) continue
+        android.location.Location.distanceBetween(q.lat, q.lon, p.lat, p.lon, d)
+        raw[i] = d[0] / ((p.t - q.t) / 1000f)
+    }
+    val out = FloatArray(points.size) { Float.NaN }
+    for (i in raw.indices) {
+        var sum = 0f; var n = 0
+        for (j in (i - 2).coerceAtLeast(0)..(i + 2).coerceAtMost(raw.lastIndex)) {
+            if (!raw[j].isNaN()) { sum += raw[j]; n++ }
+        }
+        if (n > 0) out[i] = sum / n
+    }
+    return out
+}
+
+/** Intervallo di velocità della legenda (5°–95° percentile), oppure null se la traccia non ha velocità. */
+private fun speedRange(speeds: FloatArray): Pair<Float, Float>? {
+    val v = speeds.filter { !it.isNaN() }.sorted()
+    if (v.size < 2) return null
+    val lo = v[(v.size * 0.05f).toInt().coerceIn(0, v.lastIndex)]
+    val hi = v[(v.size * 0.95f).toInt().coerceIn(0, v.lastIndex)]
+    return if (hi - lo < 0.3f) null else lo to hi
+}
+
+private class ColoredRun(val color: Int, val pts: List<GeoPoint>)
+
+/** Tratti di traccia già colorati in base alla velocità (a gradini, per non avere troppi disegni). */
+private fun coloredRuns(
+    points: List<TrackPoint>, speeds: FloatArray, lo: Float, hi: Float, limit: Int = 6000
+): List<ColoredRun> {
+    if (points.isEmpty()) return emptyList()
+    val step = (points.size / limit).coerceAtLeast(1)
+    val out = ArrayList<ColoredRun>()
+    var cur = ArrayList<GeoPoint>()
+    var seg = points.first().seg
+    var bucket = -1
+    for (i in points.indices) {
+        if (!(i % step == 0 || i == points.lastIndex)) continue
+        val p = points[i]
+        val gp = GeoPoint(p.lat, p.lon)
+        if (p.seg != seg) {
+            if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket.coerceAtLeast(0)), cur))
+            cur = ArrayList(); seg = p.seg; bucket = -1
+        }
+        val s = speeds[i]
+        val b = if (s.isNaN()) (if (bucket < 0) SPEED_BUCKETS / 2 else bucket)
+        else (((s - lo) / (hi - lo)) * SPEED_BUCKETS).toInt().coerceIn(0, SPEED_BUCKETS - 1)
+        if (bucket >= 0 && b != bucket) {
+            cur.add(gp)
+            if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket), cur))
+            cur = ArrayList()
+        }
+        bucket = b
+        cur.add(gp)
+    }
+    if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket.coerceAtLeast(0)), cur))
+    return out
+}
+
+/** Legenda dei colori della velocità. */
+@Composable
+private fun SpeedLegend(lo: Float, hi: Float, units: String, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val brush = Brush.horizontalGradient(List(SPEED_BUCKETS) { androidx.compose.ui.graphics.Color(speedBucketColor(it)) })
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(cs.surface.copy(alpha = 0.88f))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            if (Format.speedMode == "pace") "Passo" else "Velocità",
+            fontSize = 11.sp, color = cs.onSurfaceVariant
+        )
+        Box(Modifier.padding(top = 4.dp).width(130.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(brush))
+        Row(Modifier.padding(top = 3.dp).width(130.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
+            Text(Format.speedValue(lo.toDouble(), units), fontSize = 11.sp, color = cs.onSurface)
+            Text(Format.speedValue(hi.toDouble(), units), fontSize = 11.sp, color = cs.onSurface)
+        }
+        Text(Format.speedUnit(units), fontSize = 10.sp, color = cs.onSurfaceVariant)
+    }
+}
+
 /**
  * Mappa con la traccia, i punti di interesse e (facoltativa) la mia posizione.
  * [version] cambia quando la traccia cresce, così la mappa si ridisegna.
@@ -171,6 +287,8 @@ fun TrackMap(
     imperial: Boolean = false,
     trackColor: String = "blue",
     trackWidth: Int = 5,
+    speedColors: Boolean = false,
+    units: String = "metric",
     night: Boolean = false,
     nightMethod: String = "invert",
     onMapReady: ((MapView) -> Unit)? = null,
@@ -208,12 +326,19 @@ fun TrackMap(
         }
     }
 
+    // velocità dei punti: si ricalcola solo quando la traccia cambia
+    val speeds = remember(version, points.size, speedColors) {
+        if (speedColors) pointSpeeds(points) else FloatArray(0)
+    }
+    val range = remember(speeds) { if (speeds.isEmpty()) null else speedRange(speeds) }
+
     val fitted = remember { booleanArrayOf(false) }
     val zoomed = remember { booleanArrayOf(false) }
 
+    Box(modifier) {
     AndroidView(
         // senza il taglio la mappa, trascinata, disegna sopra la barra in alto e il pannello
-        modifier = modifier.clipToBounds(),
+        modifier = Modifier.fillMaxSize().clipToBounds(),
         factory = {
             map.setOnTouchListener { v, ev ->
                 if (ev.action == MotionEvent.ACTION_DOWN) v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -232,7 +357,16 @@ fun TrackMap(
             )
             m.overlays.clear()
 
-            for (seg in drawSegments(points)) {
+            if (range != null) {
+                for (run in coloredRuns(points, speeds, range.first, range.second)) {
+                    val line = Polyline()
+                    line.setPoints(run.pts)
+                    line.outlinePaint.color = run.color
+                    line.outlinePaint.strokeWidth = trackWidth * density
+                    line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    m.overlays.add(line)
+                }
+            } else for (seg in drawSegments(points)) {
                 if (seg.size < 2) continue
                 val line = Polyline()
                 line.setPoints(seg)
@@ -298,6 +432,8 @@ fun TrackMap(
             m.invalidate()
         }
     )
+    if (range != null) SpeedLegend(range.first, range.second, units, Modifier.align(Alignment.TopStart).padding(12.dp))
+    }
 }
 
 /** Vero se la mappa deve essere notturna: acceso, oppure "segue il tema" con tema scuro. */

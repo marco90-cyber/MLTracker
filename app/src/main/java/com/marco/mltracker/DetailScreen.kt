@@ -218,6 +218,7 @@ fun DetailScreen(
                     scaleBar = true,
                     imperial = u == "imperial",
                     trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+                speedColors = prefs.speedColors, units = prefs.units,
                     night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
                 )
             }

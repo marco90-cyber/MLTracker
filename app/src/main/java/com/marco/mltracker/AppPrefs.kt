@@ -114,6 +114,10 @@ class AppPrefs private constructor(ctx: Context) {
     var trackWidth by mutableIntStateOf(sp.getInt("trackWidth", 5))
         private set
 
+    /** Colore della traccia in base alla velocità, con la legenda sulla mappa. */
+    var speedColors by mutableStateOf(sp.getBoolean("speedColors", true))
+        private set
+
     var showZoom by mutableStateOf(sp.getBoolean("showZoom", true))
         private set
 
@@ -219,6 +223,7 @@ class AppPrefs private constructor(ctx: Context) {
     fun updateFollowMe(v: Boolean) { followMe = v; putB("followMe", v) }
     fun updateTrackColor(v: String) { trackColor = v; putS("trackColor", v) }
     fun updateTrackWidth(v: Int) { trackWidth = v; putI("trackWidth", v) }
+    fun updateSpeedColors(v: Boolean) { speedColors = v; putB("speedColors", v) }
     fun updateShowZoom(v: Boolean) { showZoom = v; putB("showZoom", v) }
     fun updateShowLocate(v: Boolean) { showLocate = v; putB("showLocate", v) }
     fun updateShowPanel(v: Boolean) { showPanel = v; putB("showPanel", v) }

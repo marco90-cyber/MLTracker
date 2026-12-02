@@ -306,6 +306,7 @@ fun RecordScreen(
                 follow = follow, rotate = prefs.rotateMap, bearing = bearing,
                 scaleBar = true, imperial = prefs.units == "imperial",
                 trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+                speedColors = prefs.speedColors, units = prefs.units,
                 night = rememberNightMap(prefs), nightMethod = prefs.nightMethod,
                 onMapReady = { mapRef = it },
                 onUserMoved = { follow = false; touchTick++ }
