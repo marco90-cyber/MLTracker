@@ -33,6 +33,8 @@ import java.io.File
 val MAP_STYLES = listOf(
     "osm" to "OpenStreetMap",
     "topo" to "Topografica (OpenTopoMap)",
+    "cycle" to "Ciclismo (CyclOSM)",
+    "hot" to "Umanitaria (HOT)",
     "sat" to "Satellite (Esri)"
 )
 
@@ -67,6 +69,26 @@ private val TOPO: ITileSource = XYTileSource(
     "© OpenTopoMap (CC-BY-SA) · © OpenStreetMap"
 )
 
+private val CYCLE: ITileSource = XYTileSource(
+    "CyclOSM", 0, 20, 256, ".png",
+    arrayOf(
+        "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
+        "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/",
+        "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/"
+    ),
+    "© CyclOSM · © OpenStreetMap contributors"
+)
+
+private val HOT: ITileSource = XYTileSource(
+    "OsmHumanitarian", 0, 19, 256, ".png",
+    arrayOf(
+        "https://a.tile.openstreetmap.fr/hot/",
+        "https://b.tile.openstreetmap.fr/hot/",
+        "https://c.tile.openstreetmap.fr/hot/"
+    ),
+    "© OpenStreetMap contributors · Humanitarian OSM Team"
+)
+
 private val SAT: ITileSource = object : OnlineTileSourceBase(
     "EsriWorldImagery", 0, 19, 256, ".jpg",
     arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
@@ -84,6 +106,8 @@ fun tileSourceFor(style: String, night: Boolean = false, method: String = "inver
 private fun baseTileSource(style: String): ITileSource = when (style) {
     "topo" -> TOPO
     "sat" -> SAT
+    "cycle" -> CYCLE
+    "hot" -> HOT
     else -> TileSourceFactory.MAPNIK
 }
 
