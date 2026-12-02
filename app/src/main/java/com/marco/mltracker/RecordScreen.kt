@@ -57,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -123,6 +124,49 @@ private fun rememberIdleGps(enabled: Boolean, granted: Boolean): State<IdleGps> 
     return state
 }
 
+/** Azimut della bussola del telefono (gradi, rispetto al nord geografico) o NaN se non disponibile. */
+@Composable
+private fun rememberCompass(enabled: Boolean, lat: Double, lon: Double, alt: Double): State<Float> {
+    val ctx = LocalContext.current
+    val state = remember { mutableStateOf(Float.NaN) }
+    val place = remember { doubleArrayOf(0.0, 0.0, 0.0) }
+    place[0] = if (lat.isNaN()) 0.0 else lat
+    place[1] = if (lon.isNaN()) 0.0 else lon
+    place[2] = if (alt.isNaN()) 0.0 else alt
+    DisposableEffect(enabled) {
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR)
+        var l: android.hardware.SensorEventListener? = null
+        if (enabled && sensor != null) {
+            val rot = FloatArray(9)
+            val ori = FloatArray(3)
+            var lastUpdate = 0L
+            val listener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastUpdate < 200) return
+                    lastUpdate = now
+                    android.hardware.SensorManager.getRotationMatrixFromVector(rot, e.values)
+                    android.hardware.SensorManager.getOrientation(rot, ori)
+                    var az = Math.toDegrees(ori[0].toDouble()).toFloat()
+                    val decl = android.hardware.GeomagneticField(
+                        place[0].toFloat(), place[1].toFloat(), place[2].toFloat(), now
+                    ).declination
+                    az += decl
+                    state.value = (az + 360f) % 360f
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            sm.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_UI)
+            l = listener
+        } else {
+            state.value = Float.NaN
+        }
+        onDispose { l?.let { sm.unregisterListener(it) } }
+    }
+    return state
+}
+
 private val RecRed = Color(0xFFC62828)
 
 @Composable
@@ -166,6 +210,19 @@ fun RecordScreen(
         }
     }
 
+    var touchTick by remember { mutableIntStateOf(0) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(touchTick, prefs.autoHideControls) {
+        controlsVisible = true
+        if (prefs.autoHideControls) {
+            delay(5000)
+            controlsVisible = false
+        }
+    }
+    val elapsedNow by produceState(snap.elapsedMs(), snap.status, snap.accumMs, snap.resumedAt) {
+        while (true) { value = snap.elapsedMs(); delay(500) }
+    }
+
     val idle = snap.status == RecStatus.IDLE
     val gps by rememberIdleGps(enabled = idle, granted = granted)
     val loc = gps.loc
@@ -181,6 +238,12 @@ fun RecordScreen(
     val accuracy = if (idle) (if (loc != null && loc.hasAccuracy()) loc.accuracy else -1f) else snap.lastAcc
     val altitude = if (idle) (if (loc != null && loc.hasAltitude()) loc.altitude else Double.NaN)
     else (points.lastOrNull()?.alt ?: Double.NaN)
+    val compass by rememberCompass(prefs.useCompass, myLat, myLon, altitude)
+    val azimuth = when {
+        !bearing.isNaN() && speedMs > 1.0 -> bearing
+        prefs.useCompass && !compass.isNaN() -> compass
+        else -> bearing
+    }
     val fixAt = if (idle) (loc?.time ?: 0L) else snap.lastFixAt
     val satsUsed = if (idle) gps.used else snap.satsUsed
     val satsTotal = if (idle) gps.total else snap.satsTotal
@@ -242,25 +305,32 @@ fun RecordScreen(
                 myLat = myLat, myLon = myLon,
                 follow = follow, rotate = prefs.rotateMap, bearing = bearing,
                 scaleBar = true, imperial = prefs.units == "imperial",
+                trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+                night = rememberNightMap(prefs), nightMethod = prefs.nightMethod,
                 onMapReady = { mapRef = it },
-                onUserMoved = { follow = false }
+                onUserMoved = { follow = false; touchTick++ }
             )
 
             // zoom e mirino
-            Column(
+            if (controlsVisible) Column(
                 Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                MapButton(onClick = { mapRef?.controller?.zoomIn() }) {
-                    Text("+", fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                if (prefs.showZoom) {
+                    MapButton(onClick = { mapRef?.controller?.zoomIn(); touchTick++ }) {
+                        Text("+", fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                    }
+                    MapButton(onClick = { mapRef?.controller?.zoomOut(); touchTick++ }) {
+                        Text("−", fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
-                MapButton(onClick = { mapRef?.controller?.zoomOut() }) {
-                    Text("−", fontSize = 26.sp, fontWeight = FontWeight.Medium)
+                if (prefs.showLocate) {
+                    MapButton(onClick = {
+                        follow = true
+                        touchTick++
+                        if (!myLat.isNaN() && !myLon.isNaN()) mapRef?.controller?.animateTo(GeoPoint(myLat, myLon))
+                    }) { GlyphIcon(Glyph.LOCATE, tint = if (follow) cs.primary else cs.onSurface, size = 26.dp) }
                 }
-                MapButton(onClick = {
-                    follow = true
-                    if (!myLat.isNaN() && !myLon.isNaN()) mapRef?.controller?.animateTo(GeoPoint(myLat, myLon))
-                }) { GlyphIcon(Glyph.LOCATE, tint = if (follow) cs.primary else cs.onSurface, size = 26.dp) }
             }
 
             // pulsanti di registrazione
@@ -307,36 +377,58 @@ fun RecordScreen(
                     IconButton(onClick = onTracks) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Tracce") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Impostazioni") }
                 }
-                if (expanded) {
-                    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
-                        Column(Modifier.weight(1.4f)) {
-                            Label("VELOCITÀ")
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(Format.speedValue(speedMs, prefs.units), fontSize = 52.sp, fontWeight = FontWeight.Bold)
-                                Text(Format.speedUnit(prefs.units), style = MaterialTheme.typography.titleMedium,
-                                    color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+                if (expanded && prefs.showPanel) {
+                    val sc = prefs.panelScale
+                    if (prefs.panelSpeed || prefs.panelAltitude || prefs.panelBearing) {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
+                            if (prefs.panelSpeed) Column(Modifier.weight(1.4f)) {
+                                Label(if (prefs.speedMode == "pace") "PASSO" else "VELOCITÀ")
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(Format.speedValue(speedMs, prefs.units), fontSize = (52 * sc).sp, fontWeight = FontWeight.Bold)
+                                    Text(Format.speedUnit(prefs.units), style = MaterialTheme.typography.titleMedium,
+                                        color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+                                }
+                            }
+                            if (prefs.panelAltitude) Column(Modifier.weight(1f)) {
+                                Label("ALTITUDINE")
+                                Text(Format.altitude(altitude, prefs.units), fontSize = (22 * sc).sp,
+                                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+                            }
+                            if (prefs.panelBearing) Column(Modifier.weight(1f)) {
+                                Label("AZIMUT")
+                                Text(if (azimuth.isNaN()) "--°" else "${azimuth.toInt()}°",
+                                    fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 8.dp))
                             }
                         }
-                        Column(Modifier.weight(1f)) {
-                            Label("ALTITUDINE")
-                            Text(Format.altitude(altitude, prefs.units), style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Label("AZIMUT")
-                            Text(if (bearing.isNaN()) "--°" else "${bearing.toInt()}°",
-                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                    if (prefs.panelDistance || prefs.panelTime || prefs.panelAvg) {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+                            if (prefs.panelDistance) Column(Modifier.weight(1f)) {
+                                Label("DISTANZA")
+                                Text(Format.distance(stats.distanceM, prefs.units), fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (prefs.panelTime) Column(Modifier.weight(1f)) {
+                                Label("TEMPO")
+                                Text(Format.duration(elapsedNow), fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (prefs.panelAvg) Column(Modifier.weight(1f)) {
+                                Label("MEDIA")
+                                Text(if (stats.hasTime) Format.speed(stats.avgSpeed, prefs.units) else "–",
+                                    fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outlineVariant)
-                    Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GlyphIcon(Glyph.LOCATE, tint = cs.onSurfaceVariant, size = 18.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (myLat.isNaN()) "-- , --" else Format.coords(myLat, myLon),
-                            style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant
-                        )
+                    if (prefs.panelCoords) {
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outlineVariant)
+                        Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            GlyphIcon(Glyph.LOCATE, tint = cs.onSurfaceVariant, size = 18.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                if (myLat.isNaN()) "-- , --" else Format.coords(myLat, myLon),
+                                style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -365,7 +457,7 @@ fun RecordScreen(
             title = { Text("Segnale GPS") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Fonte: GPS del telefono")
+                    Text(if (prefs.gnssSource == "bluetooth") "Fonte: ricevitore Bluetooth" else "Fonte: GPS del telefono")
                     Text(
                         if (accuracy >= 0) "Precisione: ±" + Format.length(accuracy.toDouble(), prefs.units)
                         else "Precisione: non disponibile"

@@ -32,8 +32,15 @@ class TrackStore private constructor(private val ctx: Context) {
         return useId
     }
 
-    fun defaultName(t: Long): String =
-        "Traccia " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
+    fun defaultName(t: Long): String {
+        val p = AppPrefs.get(ctx)
+        val prefix = p.namePrefix.trim().ifEmpty { "Traccia" }
+        return when (p.nameMode) {
+            "date" -> prefix + " " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(t))
+            "custom" -> prefix
+            else -> prefix + " " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
+        }
+    }
 
     // ---------- scrittura durante la registrazione ----------
 

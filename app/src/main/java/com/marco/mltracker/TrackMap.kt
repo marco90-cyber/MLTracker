@@ -9,6 +9,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -35,6 +36,39 @@ val MAP_STYLES = listOf(
     "sat" to "Satellite (Esri)"
 )
 
+/** Colori della traccia: nome interno, testo, colore. */
+val TRACK_COLORS = listOf(
+    "blue" to "Blu",
+    "red" to "Rosso",
+    "green" to "Verde",
+    "orange" to "Arancione",
+    "purple" to "Viola",
+    "pink" to "Rosa"
+)
+
+fun trackColorInt(name: String): Int = Color.parseColor(
+    when (name) {
+        "red" -> "#E53935"
+        "green" -> "#43A047"
+        "orange" -> "#FB8C00"
+        "purple" -> "#8E24AA"
+        "pink" -> "#D81B60"
+        else -> "#1E88E5"
+    }
+)
+
+/** Mappa scura dedicata (CARTO Dark Matter). */
+private val DARK: ITileSource = XYTileSource(
+    "CartoDarkMatter", 0, 19, 256, ".png",
+    arrayOf(
+        "https://a.basemaps.cartocdn.com/dark_all/",
+        "https://b.basemaps.cartocdn.com/dark_all/",
+        "https://c.basemaps.cartocdn.com/dark_all/",
+        "https://d.basemaps.cartocdn.com/dark_all/"
+    ),
+    "© CARTO · © OpenStreetMap contributors"
+)
+
 private val TOPO: ITileSource = XYTileSource(
     "OpenTopoMap", 0, 17, 256, ".png",
     arrayOf(
@@ -55,7 +89,12 @@ private val SAT: ITileSource = object : OnlineTileSourceBase(
             MapTileIndex.getY(pMapTileIndex) + "/" + MapTileIndex.getX(pMapTileIndex)
 }
 
-fun tileSourceFor(style: String): ITileSource = when (style) {
+fun tileSourceFor(style: String, night: Boolean = false, method: String = "invert"): ITileSource = when {
+    night && method == "carto" && style == "osm" -> DARK
+    else -> baseTileSource(style)
+}
+
+private fun baseTileSource(style: String): ITileSource = when (style) {
     "topo" -> TOPO
     "sat" -> SAT
     else -> TileSourceFactory.MAPNIK
@@ -69,8 +108,7 @@ fun initOsmdroid(ctx: Context) {
     val base = File(ctx.filesDir, "osmdroid")
     c.osmdroidBasePath = base
     c.osmdroidTileCache = File(base, "tiles")
-    c.tileFileSystemCacheMaxBytes = 1024L * 1024L * 1024L
-    c.tileFileSystemCacheTrimBytes = 900L * 1024L * 1024L
+    Backup.applyCacheLimit(AppPrefs.get(ctx).mapCacheMb)
 }
 
 private fun dot(color: Int, sizePx: Int): GradientDrawable {
@@ -120,6 +158,10 @@ fun TrackMap(
     showEnds: Boolean = false,
     scaleBar: Boolean = false,
     imperial: Boolean = false,
+    trackColor: String = "blue",
+    trackWidth: Int = 5,
+    night: Boolean = false,
+    nightMethod: String = "invert",
     onMapReady: ((MapView) -> Unit)? = null,
     onUserMoved: (() -> Unit)? = null
 ) {
@@ -171,16 +213,20 @@ fun TrackMap(
             map
         },
         update = { m ->
-            val src = tileSourceFor(style)
+            val src = tileSourceFor(style, night, nightMethod)
             if (m.tileProvider.tileSource.name() != src.name()) m.setTileSource(src)
+            val invert = night && style != "sat" && !(nightMethod == "carto" && style == "osm")
+            m.overlayManager.tilesOverlay.setColorFilter(
+                if (invert) org.osmdroid.views.overlay.TilesOverlay.INVERT_COLORS else null
+            )
             m.overlays.clear()
 
             for (seg in drawSegments(points)) {
                 if (seg.size < 2) continue
                 val line = Polyline()
                 line.setPoints(seg)
-                line.outlinePaint.color = Color.parseColor("#1E88E5")
-                line.outlinePaint.strokeWidth = 5f * density
+                line.outlinePaint.color = trackColorInt(trackColor)
+                line.outlinePaint.strokeWidth = trackWidth * density
                 line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
                 m.overlays.add(line)
             }
@@ -241,4 +287,12 @@ fun TrackMap(
             m.invalidate()
         }
     )
+}
+
+/** Vero se la mappa deve essere notturna: acceso, oppure "segue il tema" con tema scuro. */
+@Composable
+fun rememberNightMap(prefs: AppPrefs): Boolean = when (prefs.nightMap) {
+    "on" -> true
+    "off" -> false
+    else -> androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
 }

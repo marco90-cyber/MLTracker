@@ -58,7 +58,8 @@ private fun label(v: Float, step: Float): String =
 fun LineChart(
     title: String,
     data: List<Pair<Float, Float>>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    xUnit: String = "km"
 ) {
     val cs = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(16.dp)) {
@@ -112,7 +113,7 @@ fun LineChart(
             paint.textAlign = Paint.Align.CENTER
             native.drawText(xLabel(maxX / 2f), xOf(maxX / 2f), h - 4.dp.toPx(), paint)
             paint.textAlign = Paint.Align.RIGHT
-            native.drawText(xLabel(maxX) + " km", left + pw, h - 4.dp.toPx(), paint)
+            native.drawText(xLabel(maxX) + " " + xUnit, left + pw, h - 4.dp.toPx(), paint)
 
             // linea e area sotto
             val path = Path()

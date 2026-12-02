@@ -108,7 +108,8 @@ object Stats {
     }
 
     /** Grafico velocità/quota: valori (km/h o m) contro la distanza (km), ridotti a circa [max] punti. */
-    fun series(points: List<TrackPoint>, speed: Boolean, max: Int = 300): List<Pair<Float, Float>> {
+    fun series(points: List<TrackPoint>, speed: Boolean, max: Int = 300, byTime: Boolean = false): List<Pair<Float, Float>> {
+        val t0 = points.firstOrNull { it.t > 0 }?.t ?: 0L
         val out = ArrayList<Pair<Float, Float>>()
         var dist = 0.0
         val step = (points.size / max).coerceAtLeast(1)
@@ -121,7 +122,12 @@ object Stats {
             } else {
                 if (p.alt.isNaN()) continue else p.alt.toFloat()
             }
-            out.add((dist / 1000.0).toFloat() to v)
+            if (byTime) {
+                if (p.t <= 0 || t0 <= 0) continue
+                out.add(((p.t - t0) / 60000.0).toFloat() to v)
+            } else {
+                out.add((dist / 1000.0).toFloat() to v)
+            }
         }
         return out
     }

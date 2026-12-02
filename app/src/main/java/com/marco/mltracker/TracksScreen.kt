@@ -129,7 +129,7 @@ fun shareTrack(ctx: Context, track: Track, format: String) {
     val safe = track.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "traccia" }
     val ext = format
     val f = java.io.File(dir, "$safe.$ext")
-    f.outputStream().use { writeFormat(track, format, it) }
+    f.outputStream().use { writeFormat(track, format, it, AppPrefs.get(ctx).extendedExport) }
     val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
     val i = Intent(Intent.ACTION_SEND)
     i.type = mimeFor(format)
@@ -145,11 +145,11 @@ fun mimeFor(format: String) = when (format) {
     else -> "application/gpx+xml"
 }
 
-fun writeFormat(track: Track, format: String, out: java.io.OutputStream) {
+fun writeFormat(track: Track, format: String, out: java.io.OutputStream, extended: Boolean = false) {
     when (format) {
         "kml" -> TrackIO.writeKml(track, out)
         "kmz" -> TrackIO.writeKmz(track, out)
-        else -> TrackIO.writeGpx(track, out)
+        else -> TrackIO.writeGpx(track, out, extended)
     }
 }
 

@@ -6,6 +6,10 @@ import java.util.Locale
 
 /** Testi dei numeri, in unità metriche o imperiali. */
 object Format {
+    /** "speed" = km/h, "pace" = min/km; impostati da AppPrefs. */
+    @Volatile var speedMode: String = "speed"
+    /** "dd", "dms", "ddm"; impostato da AppPrefs. */
+    @Volatile var coordFormat: String = "dd"
     private const val KM_MI = 0.621371
     private const val M_FT = 3.28084
 
@@ -21,11 +25,23 @@ object Format {
 
     /** Velocità in numero (km/h o mph) e unità separate, per il valore grande. */
     fun speedValue(ms: Double, units: String): String {
+        if (speedMode == "pace") return pace(ms, units)
         val v = if (units == "imperial") ms * 3.6 * KM_MI else ms * 3.6
         return String.format(Locale.getDefault(), "%.1f", v)
     }
 
-    fun speedUnit(units: String) = if (units == "imperial") "mph" else "km/h"
+    fun speedUnit(units: String) =
+        if (speedMode == "pace") (if (units == "imperial") "min/mi" else "min/km")
+        else if (units == "imperial") "mph" else "km/h"
+
+    /** Passo: minuti per km (o per miglio). */
+    fun pace(ms: Double, units: String): String {
+        if (ms < 0.3) return "–"
+        val perUnit = if (units == "imperial") 1609.344 / ms else 1000.0 / ms
+        val total = perUnit.toInt()
+        if (total > 99 * 60) return "–"
+        return String.format(Locale.getDefault(), "%d:%02d", total / 60, total % 60)
+    }
 
     fun speed(ms: Double, units: String) = speedValue(ms, units) + " " + speedUnit(units)
 
@@ -52,5 +68,28 @@ object Format {
     fun date(t: Long): String =
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
 
-    fun coords(lat: Double, lon: Double) = String.format(Locale.US, "%.5f, %.5f", lat, lon)
+    fun coords(lat: Double, lon: Double): String = when (coordFormat) {
+        "dms" -> dms(lat, true) + " " + dms(lon, false)
+        "ddm" -> ddm(lat, true) + " " + ddm(lon, false)
+        else -> String.format(Locale.US, "%.5f, %.5f", lat, lon)
+    }
+
+    private fun hemi(v: Double, lat: Boolean) =
+        if (lat) (if (v >= 0) "N" else "S") else (if (v >= 0) "E" else "W")
+
+    private fun dms(v: Double, lat: Boolean): String {
+        val a = Math.abs(v)
+        val d = a.toInt()
+        val mf = (a - d) * 60
+        val m = mf.toInt()
+        val sec = (mf - m) * 60
+        return String.format(Locale.US, "%d°%02d'%04.1f\"%s", d, m, sec, hemi(v, lat))
+    }
+
+    private fun ddm(v: Double, lat: Boolean): String {
+        val a = Math.abs(v)
+        val d = a.toInt()
+        val m = (a - d) * 60
+        return String.format(Locale.US, "%d°%06.3f'%s", d, m, hemi(v, lat))
+    }
 }

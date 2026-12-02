@@ -19,6 +19,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -36,6 +39,14 @@ class RecordingService : Service() {
     private var seg = 0
     private var distance = 0.0
     private var last: TrackPoint? = null
+    private var lastKeptT = 0L
+    private var stillSince = 0L
+    private var autoPaused = false
+    private var stopMarked = false
+    private var nextKm = 1
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var bt: BluetoothGnss? = null
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -56,7 +67,11 @@ class RecordingService : Service() {
         prefs = AppPrefs.get(this)
         val ch = NotificationChannel(CHANNEL, "Registrazione", NotificationManager.IMPORTANCE_LOW)
         ch.description = "Mostra che MLTracker sta registrando il percorso"
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(ch)
+        val kmCh = NotificationChannel(CHANNEL_KM, "Avvisi chilometri", NotificationManager.IMPORTANCE_DEFAULT)
+        kmCh.description = "Un avviso a ogni chilometro (o miglio) percorso"
+        nm.createNotificationChannel(kmCh)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -78,6 +93,12 @@ class RecordingService : Service() {
         seg = 0
         distance = 0.0
         last = null
+        lastKeptT = 0L
+        stillSince = 0L
+        autoPaused = false
+        stopMarked = false
+        nextKm = 1
+        if (prefs.kmAlerts && prefs.voiceAlerts) initTts()
         RecState.reset(id, emptyList())
         RecState.set {
             RecSnapshot(
@@ -104,6 +125,8 @@ class RecordingService : Service() {
         if (s.status != RecStatus.PAUSED) return
         seg++
         last = null
+        stillSince = 0L
+        autoPaused = false
         RecState.set {
             it.copy(status = RecStatus.RECORDING, resumedAt = SystemClock.elapsedRealtime(), version = it.version + 1)
         }
@@ -117,6 +140,7 @@ class RecordingService : Service() {
         releaseWake()
         store.closeWriter()
         if (id != 0L && store.points(id).isEmpty()) store.delete(id) // niente punti = niente traccia
+        else if (id != 0L && prefs.autoExport) autoExport(id)
         RecState.clearPoints()
         RecState.set { RecSnapshot(version = it.version + 1) }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -124,6 +148,8 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        tts?.shutdown()
+        tts = null
         unlisten()
         releaseWake()
         store.closeWriter()
@@ -135,8 +161,20 @@ class RecordingService : Service() {
     @SuppressLint("MissingPermission")
     private fun listen() {
         if (listening) return
+        if (prefs.gnssSource == "bluetooth" && prefs.gnssDevice.isNotEmpty()) {
+            val b = BluetoothGnss(
+                this, prefs.gnssDevice,
+                onLocation = { l -> Handler(Looper.getMainLooper()).post { handle(l) } },
+                onSats = { n -> RecState.set { it.copy(satsUsed = n, satsTotal = n) } }
+            )
+            bt = b
+            b.start()
+            listening = true
+            return
+        }
         try {
-            val minTime = if (prefs.saveEnergy) 5000L else 1000L
+            val seconds = if (prefs.saveEnergy) maxOf(prefs.recInterval, 5) else maxOf(prefs.recInterval, 1)
+            val minTime = seconds * 1000L
             val minDist = if (prefs.saveEnergy) 10f else 0f
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, minTime, minDist, listener, Looper.getMainLooper())
             listening = true
@@ -160,6 +198,8 @@ class RecordingService : Service() {
     }
 
     private fun unlisten() {
+        bt?.stop()
+        bt = null
         if (listening) {
             try { lm.removeUpdates(listener) } catch (_: Exception) {}
             listening = false
@@ -176,19 +216,71 @@ class RecordingService : Service() {
             RecState.set { it.copy(lastAcc = acc, hasFix = true, lastFixAt = System.currentTimeMillis()) }
             return
         }
-        val alt = when {
-            Build.VERSION.SDK_INT >= 34 && loc.hasMslAltitude() -> loc.mslAltitudeMeters
+        var alt = when {
+            prefs.altBase == "msl" && Build.VERSION.SDK_INT >= 34 && loc.hasMslAltitude() -> loc.mslAltitudeMeters
             loc.hasAltitude() -> loc.altitude
             else -> Double.NaN
         }
+        if (!alt.isNaN()) alt += prefs.altOffset
         val p = TrackPoint(
             t = loc.time, lat = loc.latitude, lon = loc.longitude, alt = alt,
             speed = if (loc.hasSpeed()) loc.speed else -1f, acc = acc, seg = seg
         )
-        last?.let { distance += Stats.distance(it, p) }
+        val now = SystemClock.elapsedRealtime()
+        val prev = last
+        val moving = when {
+            p.speed >= 0 -> p.speed >= 0.6f
+            prev != null -> Stats.distance(prev, p) >= 3.0
+            else -> true
+        }
+        if (moving) {
+            stillSince = 0L
+            stopMarked = false
+            if (autoPaused) {
+                autoPaused = false
+                seg++
+                last = null
+                RecState.set { it.copy(resumedAt = now, version = it.version + 1) }
+            }
+        } else {
+            if (stillSince == 0L) stillSince = now
+            val still = now - stillSince
+            if (prefs.markStops && !stopMarked && still > 60_000) {
+                stopMarked = true
+                store.addPoi(s.trackId, Poi(p.t, p.lat, p.lon, "Sosta"))
+            }
+            if (prefs.autoPause && !autoPaused && still > 10_000) {
+                autoPaused = true
+                val acc2 = RecState.state.value.elapsedMs()
+                RecState.set { it.copy(accumMs = acc2, resumedAt = 0, version = it.version + 1) }
+                updateNotification()
+            }
+        }
+        if (autoPaused) {
+            publishFix(p, loc, acc)
+            return
+        }
+        // intervallo e distanza minima tra due punti
+        if (lastKeptT != 0L && p.t - lastKeptT < prefs.recInterval * 1000L - 300L) {
+            publishFix(p, loc, acc)
+            return
+        }
+        val before = last
+        if (before != null && prefs.minDistance > 0 && Stats.distance(before, p) < prefs.minDistance) {
+            publishFix(p, loc, acc)
+            return
+        }
+        lastKeptT = p.t
+        before?.let { distance += Stats.distance(it, p) }
         last = p
         store.append(s.trackId, p)
         RecState.addPoint(p)
+        publishFix(p, loc, acc)
+        checkKm()
+        updateNotification()
+    }
+
+    private fun publishFix(p: TrackPoint, loc: Location, acc: Float) {
         RecState.set {
             it.copy(
                 version = it.version + 1,
@@ -198,7 +290,55 @@ class RecordingService : Service() {
                 lastAcc = acc, hasFix = true, lastFixAt = System.currentTimeMillis()
             )
         }
-        updateNotification()
+    }
+
+    // ------------------------------------------------------------ avvisi km
+
+    private fun initTts() {
+        if (tts != null) return
+        tts = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) {
+                tts?.language = Locale.ITALIAN
+                ttsReady = true
+            }
+        }
+    }
+
+    private fun checkKm() {
+        if (!prefs.kmAlerts) return
+        val unit = if (prefs.units == "imperial") 1609.344 else 1000.0
+        while (distance >= nextKm * unit) {
+            val label = if (prefs.units == "imperial") "miglia" else "chilometri"
+            val short = if (prefs.units == "imperial") "mi" else "km"
+            val time = Format.duration(RecState.state.value.elapsedMs())
+            val n = NotificationCompat.Builder(this, CHANNEL_KM)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("$nextKm $short percorsi")
+                .setContentText("Tempo: $time")
+                .setAutoCancel(true)
+                .build()
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_KM, n)
+            if (prefs.voiceAlerts && ttsReady) {
+                tts?.speak("$nextKm $label percorsi. Tempo $time", TextToSpeech.QUEUE_ADD, null, "km$nextKm")
+            }
+            nextKm++
+        }
+    }
+
+    // ------------------------------------------------------------ export automatico
+
+    private fun autoExport(id: Long) {
+        try {
+            val tree = android.net.Uri.parse(prefs.exportFolder)
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val track = store.load(id)
+            val fmt = prefs.exportFormat
+            val safe = track.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "traccia" }
+            val doc = DocumentsContract.createDocument(contentResolver, parent, mimeFor(fmt), "$safe.$fmt") ?: return
+            contentResolver.openOutputStream(doc)?.use { writeFormat(track, fmt, it, prefs.extendedExport) }
+        } catch (_: Exception) {
+            // cartella non più disponibile: la traccia resta comunque salvata nell'app
+        }
     }
 
     // ------------------------------------------------------------ notifica
@@ -232,7 +372,11 @@ class RecordingService : Service() {
         val recording = s.status == RecStatus.RECORDING
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle(if (recording) "Registrazione in corso" else "Registrazione in pausa")
+            .setContentTitle(
+                if (!recording) "Registrazione in pausa"
+                else if (autoPaused) "Pausa automatica"
+                else "Registrazione in corso"
+            )
             .setContentText(Format.distance(distance, prefs.units))
             .setContentIntent(open)
             .setOngoing(true)
@@ -271,7 +415,9 @@ class RecordingService : Service() {
         const val ACTION_RESUME = "com.marco.mltracker.RESUME"
         const val ACTION_STOP = "com.marco.mltracker.STOP"
         private const val CHANNEL = "rec"
+        private const val CHANNEL_KM = "km"
         private const val NOTIF_ID = 1
+        private const val NOTIF_KM = 2
 
         fun send(ctx: Context, action: String) {
             val i = Intent(ctx, RecordingService::class.java).setAction(action)

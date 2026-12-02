@@ -38,7 +38,7 @@ object TrackIO {
         return out
     }
 
-    fun writeGpx(track: Track, out: OutputStream) {
+    fun writeGpx(track: Track, out: OutputStream, extended: Boolean = false) {
         val s = Xml.newSerializer()
         s.setOutput(out, "UTF-8")
         s.startDocument("UTF-8", true)
@@ -65,6 +65,12 @@ object TrackIO {
                 s.attribute(null, "lon", p.lon.toString())
                 if (!p.alt.isNaN()) s.text("ele", String.format(java.util.Locale.US, "%.1f", p.alt))
                 if (p.t > 0) s.text("time", iso(p.t))
+                if (extended && (p.speed >= 0 || p.acc >= 0)) {
+                    s.startTag(null, "extensions")
+                    if (p.speed >= 0) s.text("speed", String.format(java.util.Locale.US, "%.2f", p.speed))
+                    if (p.acc >= 0) s.text("hdop", String.format(java.util.Locale.US, "%.1f", p.acc))
+                    s.endTag(null, "extensions")
+                }
                 s.endTag(null, "trkpt")
             }
             s.endTag(null, "trkseg")

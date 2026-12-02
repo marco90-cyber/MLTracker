@@ -71,7 +71,7 @@ fun DetailScreen(
     fun save(uri: android.net.Uri?, t: Track, format: String) {
         if (uri == null) return
         try {
-            ctx.contentResolver.openOutputStream(uri)?.use { writeFormat(t, format, it) }
+            ctx.contentResolver.openOutputStream(uri)?.use { writeFormat(t, format, it, AppPrefs.get(ctx).extendedExport) }
             Toast.makeText(ctx, "File salvato", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(ctx, "Non riesco a salvare il file", Toast.LENGTH_LONG).show()
@@ -90,8 +90,9 @@ fun DetailScreen(
         return
     }
     val stats = remember(t) { Stats.compute(t.points) }
-    val speedSeries = remember(t) { Stats.series(t.points, speed = true) }
-    val altSeries = remember(t) { Stats.series(t.points, speed = false) }
+    val byTime = prefs.chartAxis == "time"
+    val speedSeries = remember(t, byTime) { Stats.series(t.points, speed = true, byTime = byTime) }
+    val altSeries = remember(t, byTime) { Stats.series(t.points, speed = false, byTime = byTime) }
     val u = prefs.units
 
     MLSettingsScaffold(title = t.name, onBack = onBack) {
@@ -105,7 +106,9 @@ fun DetailScreen(
                 pois = t.pois,
                 version = version,
                 fitTrack = true,
-                showEnds = true
+                showEnds = true,
+                trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+                night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -139,8 +142,8 @@ fun DetailScreen(
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Column {
-                LineChart("Velocità (km/h)", speedSeries)
-                LineChart("Quota (m)", altSeries)
+                LineChart("Velocità (km/h)", speedSeries, xUnit = if (byTime) "min" else "km")
+                LineChart("Quota (m)", altSeries, xUnit = if (byTime) "min" else "km")
             }
         }
         Spacer(Modifier.height(16.dp))
