@@ -108,13 +108,17 @@ object Stats {
     }
 
     /** Grafico velocità/quota: valori (km/h o m) contro la distanza (km), ridotti a circa [max] punti. */
-    fun series(points: List<TrackPoint>, speed: Boolean, max: Int = 300, byTime: Boolean = false): List<Pair<Float, Float>> {
+    fun series(points: List<TrackPoint>, speed: Boolean, max: Int = 300, mode: String = "distance"): List<Pair<Float, Float>> {
         val t0 = points.firstOrNull { it.t > 0 }?.t ?: 0L
         val out = ArrayList<Pair<Float, Float>>()
         var dist = 0.0
+        var active = 0L
         val step = (points.size / max).coerceAtLeast(1)
         for (i in points.indices) {
-            if (i > 0 && points[i].seg == points[i - 1].seg) dist += distance(points[i - 1], points[i])
+            if (i > 0 && points[i].seg == points[i - 1].seg) {
+                dist += distance(points[i - 1], points[i])
+                if (points[i].t > 0 && points[i - 1].t > 0) active += (points[i].t - points[i - 1].t).coerceAtLeast(0)
+            }
             if (i % step != 0) continue
             val p = points[i]
             val v = if (speed) {
@@ -122,9 +126,11 @@ object Stats {
             } else {
                 if (p.alt.isNaN()) continue else p.alt.toFloat()
             }
-            if (byTime) {
+            if (mode == "clock") {
                 if (p.t <= 0 || t0 <= 0) continue
                 out.add(((p.t - t0) / 60000.0).toFloat() to v)
+            } else if (mode == "stopwatch") {
+                out.add((active / 60000.0).toFloat() to v)
             } else {
                 out.add((dist / 1000.0).toFloat() to v)
             }

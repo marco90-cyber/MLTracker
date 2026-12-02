@@ -337,17 +337,10 @@ private fun InterfaceTab(prefs: AppPrefs) {
             listOf("auto" to "Segue il tema", "on" to "Sempre", "off" to "Mai"),
             prefs.nightMap
         ) { prefs.updateNightMap(it) }
-        MLDependent(prefs.nightMap != "off") {
-            MLChoiceRow(
-                "Metodo",
-                listOf("invert" to "Colori invertiti", "carto" to "Mappa scura dedicata"),
-                prefs.nightMethod
-            ) { prefs.updateNightMethod(it) }
-        }
         MLSwitchRow("Segui la mia posizione", "La mappa resta centrata su di te", prefs.followMe) { prefs.updateFollowMe(it) }
         MLSwitchRow("Ruota la mappa", "La mappa gira nel senso di marcia", prefs.rotateMap) { prefs.updateRotateMap(it) }
     }
-    Note("La mappa scura dedicata vale per OpenStreetMap; le altre usano i colori invertiti. Il satellite non cambia.")
+    Note("La mappa notturna inverte i colori della mappa. Il satellite non cambia.")
     Spacer(Modifier.height(16.dp))
 
     MLGroup("Traccia sulla mappa") {

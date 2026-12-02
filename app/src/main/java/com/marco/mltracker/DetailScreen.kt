@@ -3,6 +3,28 @@ package com.marco.mltracker
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,13 +64,57 @@ import com.marco.mltheme.MLSettingsScaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Un numero grande con la sua unità piccola e l'etichetta sotto. */
 @Composable
-private fun StatRow(label: String, value: String) {
-    ListItem(
-        headlineContent = { Text(label) },
-        trailingContent = { Text(value, style = MaterialTheme.typography.titleSmall) },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-    )
+private fun BigStat(label: String, text: String, small: Boolean, modifier: Modifier) {
+    val value = text.substringBeforeLast(' ', text)
+    val unit = if (text.contains(' ')) text.substringAfterLast(' ') else ""
+    Column(modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, fontSize = if (small) 32.sp else 44.sp, fontWeight = FontWeight.Normal)
+            if (unit.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                Text(unit, fontSize = 18.sp, modifier = Modifier.padding(bottom = if (small) 5.dp else 8.dp))
+            }
+        }
+        Text(label.uppercase(), fontSize = 11.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun Pair2(l1: String, v1: String, l2: String, v2: String, small: Boolean = false) {
+    Row(Modifier.fillMaxWidth()) {
+        BigStat(l1, v1, small, Modifier.weight(1f))
+        BigStat(l2, v2, small, Modifier.weight(1f))
+    }
+}
+
+/** Selettore dell'asse orizzontale del grafico: distanza, durata (cronometro) o durata (orologio). */
+@Composable
+private fun AxisSelector(current: String, onChange: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceContainerHigh
+    ) {
+        Row(Modifier.padding(4.dp)) {
+            for ((key, label) in listOf("distance" to "DISTANZA", "stopwatch" to "DURATA (S)", "clock" to "DURATA (C)")) {
+                val sel = key == current
+                Surface(
+                    onClick = { onChange(key) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (sel) cs.primary else Color.Transparent,
+                    contentColor = if (sel) cs.onPrimary else cs.onSurface
+                ) {
+                    Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        Text(label, fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -90,109 +156,157 @@ fun DetailScreen(
         return
     }
     val stats = remember(t) { Stats.compute(t.points) }
-    val byTime = prefs.chartAxis == "time"
-    val speedSeries = remember(t, byTime) { Stats.series(t.points, speed = true, byTime = byTime) }
-    val altSeries = remember(t, byTime) { Stats.series(t.points, speed = false, byTime = byTime) }
+    var axisSpeed by remember { mutableStateOf(if (prefs.chartAxis == "time") "stopwatch" else "distance") }
+    var axisAlt by remember { mutableStateOf(if (prefs.chartAxis == "time") "stopwatch" else "distance") }
+    val speedSeries = remember(t, axisSpeed) { Stats.series(t.points, speed = true, mode = axisSpeed) }
+    val altSeries = remember(t, axisAlt) { Stats.series(t.points, speed = false, mode = axisAlt) }
     val u = prefs.units
+    val cs = MaterialTheme.colorScheme
+    var showMap by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var saveDialog by remember { mutableStateOf(false) }
 
-    MLSettingsScaffold(title = t.name, onBack = onBack) {
-        Box(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp))
-        ) {
-            TrackMap(
-                modifier = Modifier.fillMaxWidth().height(300.dp),
-                style = prefs.mapStyle,
-                points = t.points,
-                pois = t.pois,
-                version = version,
-                fitTrack = true,
-                showEnds = true,
-                trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
-                night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
-            )
-        }
-        Spacer(Modifier.height(16.dp))
-
-        MLGroup("Riepilogo") {
-            StatRow("Distanza", Format.distance(stats.distanceM, u))
-            if (stats.hasTime) {
-                StatRow("Tempo di registrazione", Format.duration(stats.durationMs))
-                StatRow("Tempo in movimento", Format.duration(stats.movingMs))
-                StatRow("Velocità massima", Format.speed(stats.maxSpeed, u))
-                StatRow("Velocità media", Format.speed(stats.avgSpeed, u))
-                StatRow("Velocità media in movimento", Format.speed(stats.avgMovingSpeed, u))
-                StatRow("Inizio", Format.date(t.points.first().t))
-            }
-            if (stats.hasAlt) {
-                StatRow("Quota minima", Format.altitude(stats.minAlt, u))
-                StatRow("Quota massima", Format.altitude(stats.maxAlt, u))
-                StatRow("Dislivello", Format.altitude(stats.altDiff, u))
-                StatRow("Salita", Format.altitude(stats.ascent, u))
-                StatRow("Discesa", Format.altitude(stats.descent, u))
-                StatRow("Pendenza minima", Format.grade(stats.gradeMin))
-                StatRow("Pendenza massima", Format.grade(stats.gradeMax))
-                StatRow("Pendenza media", Format.grade(stats.gradeAvg))
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-
-        Surface(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
-        ) {
-            Column {
-                LineChart("Velocità (km/h)", speedSeries, xUnit = if (byTime) "min" else "km")
-                LineChart("Quota (m)", altSeries, xUnit = if (byTime) "min" else "km")
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-
-        if (t.pois.isNotEmpty()) {
-            MLGroup("Punti di interesse") {
-                t.pois.forEachIndexed { i, p ->
-                    MLNavRow(
-                        title = p.name.ifBlank { "Punto" },
-                        subtitle = Format.coords(p.lat, p.lon),
-                        icon = Icons.Filled.Place,
-                        trailing = null
-                    ) {
-                        store.removePoi(id, i)
-                        version++
-                        Toast.makeText(ctx, "Punto eliminato", Toast.LENGTH_SHORT).show()
+    Column(Modifier.fillMaxSize().background(cs.background)) {
+        // ---------------------------------------------------------------- barra in alto
+        Surface(color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro", tint = cs.onPrimaryContainer)
+                }
+                OutlinedButton(
+                    onClick = { showMap = !showMap },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onPrimaryContainer),
+                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Text(
+                        if (showMap) "STATISTICHE" else "MAPPA",
+                        fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("Google Maps (a piedi)") },
+                            onClick = { menuOpen = false; openInGoogleMaps(ctx, t, walking = true) })
+                        DropdownMenuItem(text = { Text("Google Maps (auto)") },
+                            onClick = { menuOpen = false; openInGoogleMaps(ctx, t, walking = false) })
+                        DropdownMenuItem(text = { Text("Rinomina") }, onClick = { menuOpen = false; rename = true })
+                        DropdownMenuItem(text = { Text("Elimina") }, onClick = { menuOpen = false; confirmDelete = true })
                     }
                 }
             }
-            Text(
-                "Tocca un punto per eliminarlo.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
-            )
-            Spacer(Modifier.height(12.dp))
         }
 
-        MLGroup("Azioni") {
-            MLNavRow("Apri in Google Maps", "A piedi: partenza, arrivo e tappe lungo il percorso", icon = Icons.Filled.Place) {
-                openInGoogleMaps(ctx, t, walking = true)
+        if (showMap) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                TrackMap(
+                    modifier = Modifier.fillMaxSize(),
+                    style = prefs.mapStyle,
+                    points = t.points,
+                    pois = t.pois,
+                    version = version,
+                    fitTrack = true,
+                    showEnds = true,
+                    scaleBar = true,
+                    imperial = u == "imperial",
+                    trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+                    night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
+                )
             }
-            MLNavRow("Apri in Google Maps (auto)", "Stesso itinerario in modalità auto", icon = Icons.Filled.Place) {
-                openInGoogleMaps(ctx, t, walking = false)
+        } else {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                // titolo e azioni
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("Numero di punti: ${t.points.size}", style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { shareDialog = true }) { Icon(Icons.Filled.Share, contentDescription = "Condividi") }
+                    IconButton(onClick = { saveDialog = true }) { GlyphIcon(Glyph.DOWNLOAD, tint = cs.onSurface) }
+                }
+                HorizontalDivider(color = cs.outlineVariant)
+
+                Pair2("Lunghezza percorso", Format.distance(stats.distanceM, u),
+                    "Velocità max", if (stats.hasTime) Format.speed(stats.maxSpeed, u) else "--- km/h")
+                HorizontalDivider(color = cs.outlineVariant)
+                Pair2("Durata registrazione", if (stats.hasTime) Format.duration(stats.durationMs) else "--",
+                    "Velocità media", if (stats.hasTime) Format.speed(stats.avgSpeed, u) else "--- km/h", small = true)
+                Pair2("Durata in movimento", if (stats.hasTime) Format.duration(stats.movingMs) else "--",
+                    "Velocità med. in movimento", if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "--- km/h", small = true)
+                HorizontalDivider(color = cs.outlineVariant)
+
+                LineChart("Grafico velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min")
+                AxisSelector(axisSpeed) { axisSpeed = it }
+                HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
+
+                val vertSpeed = if (stats.hasAlt && stats.durationMs > 0)
+                    String.format(java.util.Locale.getDefault(), "%.2f m/s", stats.ascent / (stats.durationMs / 1000.0)) else "--- m/s"
+                Pair2("Differenza di altitudine", if (stats.hasAlt) Format.altitude(stats.altDiff, u) else "--- m",
+                    "Salita verticale", if (stats.hasAlt) Format.altitude(stats.ascent, u) else "--- m", small = true)
+                Pair2("Max altitudine", if (stats.hasAlt) Format.altitude(stats.maxAlt, u) else "--- m",
+                    "Distanza verticale", if (stats.hasAlt) Format.altitude(stats.ascent + stats.descent, u) else "--- m", small = true)
+                Pair2("Min altitudine", if (stats.hasAlt) Format.altitude(stats.minAlt, u) else "--- m",
+                    "Velocità verticale", vertSpeed, small = true)
+                HorizontalDivider(color = cs.outlineVariant)
+
+                LineChart("Grafico altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min")
+                AxisSelector(axisAlt) { axisAlt = it }
+                HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
+
+                if (t.pois.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    MLGroup("Punti di interesse") {
+                        t.pois.forEachIndexed { i, p ->
+                            MLNavRow(
+                                title = p.name.ifBlank { "Punto" },
+                                subtitle = Format.coords(p.lat, p.lon),
+                                icon = Icons.Filled.Place,
+                                trailing = null
+                            ) {
+                                store.removePoi(id, i)
+                                version++
+                                Toast.makeText(ctx, "Punto eliminato", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    Text(
+                        "Tocca un punto per eliminarlo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.height(32.dp))
             }
-            MLNavRow("Condividi…", "GPX, KML o KMZ con le altre app", icon = Icons.Filled.Share) { shareDialog = true }
-            MLNavRow("Salva come GPX", "Scegli dove salvare il file", icon = Icons.Filled.Done) {
-                saveGpx.launch(t.name.safeFile() + ".gpx")
-            }
-            MLNavRow("Salva come KML", "Traccia esatta, per Google Earth", icon = Icons.Filled.Done) {
-                saveKml.launch(t.name.safeFile() + ".kml")
-            }
-            MLNavRow("Salva come KMZ", "KML compresso", icon = Icons.Filled.Done) {
-                saveKmz.launch(t.name.safeFile() + ".kmz")
-            }
-            MLNavRow("Rinomina", null, icon = Icons.Filled.Edit) { rename = true }
-            MLNavRow("Elimina", "Cancella la traccia dal telefono", icon = Icons.Filled.Delete) { confirmDelete = true }
         }
-        Spacer(Modifier.height(32.dp))
+    }
+
+    if (saveDialog) {
+        AlertDialog(
+            onDismissRequest = { saveDialog = false },
+            title = { Text("Salva come…") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { saveDialog = false; saveGpx.launch(t.name.safeFile() + ".gpx") }) { Text("GPX") }
+                    TextButton(onClick = { saveDialog = false; saveKml.launch(t.name.safeFile() + ".kml") }) { Text("KML (Google Earth)") }
+                    TextButton(onClick = { saveDialog = false; saveKmz.launch(t.name.safeFile() + ".kmz") }) { Text("KMZ") }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { saveDialog = false }) { Text("Annulla") } }
+        )
     }
 
     if (rename) {

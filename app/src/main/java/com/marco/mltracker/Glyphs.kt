@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Icone disegnate a mano (Material "core" non ha grafico, livelli, mirino o REC). */
-enum class Glyph { STATS, LAYERS, PIN_PLUS, LOCATE, REC, STOP, PAUSE, PLAY }
+enum class Glyph { STATS, LAYERS, PIN_PLUS, LOCATE, REC, STOP, PAUSE, PLAY, DOWNLOAD }
 
 @Composable
 fun GlyphIcon(kind: Glyph, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current, size: Dp = 24.dp) {
@@ -35,6 +35,14 @@ fun GlyphIcon(kind: Glyph, modifier: Modifier = Modifier, tint: Color = LocalCon
                     val h = w * hs[i]
                     drawRoundRect(tint, Offset(w * xs[i], w * 0.92f - h), Size(bw, h), CornerRadius(bw * 0.2f))
                 }
+            }
+            Glyph.DOWNLOAD -> {
+                drawLine(tint, Offset(w * 0.5f, w * 0.12f), Offset(w * 0.5f, w * 0.64f), strokeWidth = line.width, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(w * 0.28f, w * 0.44f); lineTo(w * 0.5f, w * 0.66f); lineTo(w * 0.72f, w * 0.44f)
+                }
+                drawPath(arrow, tint, style = line)
+                drawLine(tint, Offset(w * 0.18f, w * 0.88f), Offset(w * 0.82f, w * 0.88f), strokeWidth = line.width, cap = StrokeCap.Round)
             }
             Glyph.LAYERS -> {
                 val top = Path().apply {

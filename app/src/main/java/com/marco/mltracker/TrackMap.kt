@@ -57,18 +57,6 @@ fun trackColorInt(name: String): Int = Color.parseColor(
     }
 )
 
-/** Mappa scura dedicata (CARTO Dark Matter). */
-private val DARK: ITileSource = XYTileSource(
-    "CartoDarkMatter", 0, 19, 256, ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-        "https://d.basemaps.cartocdn.com/dark_all/"
-    ),
-    "© CARTO · © OpenStreetMap contributors"
-)
-
 private val TOPO: ITileSource = XYTileSource(
     "OpenTopoMap", 0, 17, 256, ".png",
     arrayOf(
@@ -90,7 +78,6 @@ private val SAT: ITileSource = object : OnlineTileSourceBase(
 }
 
 fun tileSourceFor(style: String, night: Boolean = false, method: String = "invert"): ITileSource = when {
-    night && method == "carto" && style == "osm" -> DARK
     else -> baseTileSource(style)
 }
 
@@ -215,7 +202,7 @@ fun TrackMap(
         update = { m ->
             val src = tileSourceFor(style, night, nightMethod)
             if (m.tileProvider.tileSource.name() != src.name()) m.setTileSource(src)
-            val invert = night && style != "sat" && !(nightMethod == "carto" && style == "osm")
+            val invert = night && style != "sat"
             m.overlayManager.tilesOverlay.setColorFilter(
                 if (invert) org.osmdroid.views.overlay.TilesOverlay.INVERT_COLORS else null
             )
