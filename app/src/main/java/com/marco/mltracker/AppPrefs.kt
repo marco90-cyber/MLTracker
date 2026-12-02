@@ -180,6 +180,10 @@ class AppPrefs private constructor(ctx: Context) {
     var exportFolder by mutableStateOf(s("exportFolder", ""))
         private set
 
+    /** Cerca nuove versioni all'avvio. */
+    var autoUpdate by mutableStateOf(sp.getBoolean("autoUpdate", true))
+        private set
+
     init {
         Format.speedMode = speedMode
         Format.coordFormat = coordFormat
@@ -236,6 +240,7 @@ class AppPrefs private constructor(ctx: Context) {
     fun updateExportFormat(v: String) { exportFormat = v; putS("exportFormat", v) }
     fun updateExtendedExport(v: Boolean) { extendedExport = v; putB("extendedExport", v) }
     fun updateAutoExport(v: Boolean) { autoExport = v; putB("autoExport", v) }
+    fun updateAutoUpdate(v: Boolean) { autoUpdate = v; putB("autoUpdate", v) }
     fun updateExportFolder(v: String) { exportFolder = v; putS("exportFolder", v) }
 
     companion object {

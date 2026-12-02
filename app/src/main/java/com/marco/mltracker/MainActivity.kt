@@ -110,6 +110,7 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
         WelcomeScreen(prefs)
         return
     }
+    UpdateHost(prefs)
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }

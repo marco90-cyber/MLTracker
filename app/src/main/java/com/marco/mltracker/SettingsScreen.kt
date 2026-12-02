@@ -35,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.marco.mltheme.MLChoiceRow
 import com.marco.mltheme.MLDependent
 import com.marco.mltheme.MLGroup
@@ -65,7 +68,7 @@ fun SettingsScreen(prefs: AppPrefs, onBack: () -> Unit) {
             1 -> PositionTab(prefs)
             2 -> InterfaceTab(prefs)
             3 -> DataTab(prefs)
-            else -> AdvancedTab()
+            else -> AdvancedTab(prefs)
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -481,7 +484,7 @@ private fun DataTab(prefs: AppPrefs) {
 // ---------------------------------------------------------------- Avanzate
 
 @Composable
-private fun AdvancedTab() {
+private fun AdvancedTab(prefs: AppPrefs) {
     val ctx = LocalContext.current
     var askDelete by remember { mutableStateOf(false) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -553,6 +556,33 @@ private fun AdvancedTab() {
         )
     }
 
+    Spacer(Modifier.height(16.dp))
+    val updScope = androidx.compose.runtime.rememberCoroutineScope()
+    var updInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    MLGroup("Aggiornamenti") {
+        MLNavRow(
+            title = "Controlla aggiornamenti",
+            subtitle = if (checking) "Controllo in corso…" else "Versione installata: ${Updater.currentVersion(ctx)}",
+            onClick = {
+                if (!checking) {
+                    checking = true
+                    updScope.launch {
+                        val r = withContext(Dispatchers.IO) { Updater.check(ctx) }
+                        checking = false
+                        if (r == null) Toast.makeText(ctx, "Sei già alla versione più recente", Toast.LENGTH_SHORT).show()
+                        else updInfo = r
+                    }
+                }
+            }
+        )
+        MLSwitchRow(
+            "Controlla all'avvio",
+            "Ti avvisa quando c'è una nuova versione",
+            prefs.autoUpdate
+        ) { prefs.updateAutoUpdate(it) }
+    }
+    updInfo?.let { UpdateDialog(it) { updInfo = null } }
     Spacer(Modifier.height(16.dp))
     MLGroup("Informazioni") {
         val v = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
