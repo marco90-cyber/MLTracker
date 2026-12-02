@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -169,9 +170,23 @@ private fun drawSegments(points: List<TrackPoint>, limit: Int = 6000): List<List
 
 private const val SPEED_BUCKETS = 16
 
-/** Colore del gradino [b]: dal rosso (lento) al verde (veloce). */
-private fun speedBucketColor(b: Int): Int =
-    Color.HSVToColor(floatArrayOf(120f * (b + 0.5f) / SPEED_BUCKETS, 0.85f, 0.92f))
+/** Modi di colorare la traccia: nome interno e testo. */
+val COLOR_MODES = listOf(
+    "off" to "Colore singolo",
+    "speed" to "Velocità",
+    "alt" to "Quota",
+    "grade" to "Pendenza"
+)
+
+/**
+ * Colore del gradino [b]: velocità dal rosso (lento) al verde (veloce);
+ * quota dal blu (bassa) al rosso (alta); pendenza dal blu (discesa) al verde (piano) al rosso (salita).
+ */
+private fun bucketColor(mode: String, b: Int): Int {
+    val f = (b + 0.5f) / SPEED_BUCKETS
+    val hue = if (mode == "speed") 120f * f else 220f * (1f - f)
+    return Color.HSVToColor(floatArrayOf(hue, 0.85f, 0.92f))
+}
 
 /** Velocità (m/s) di ogni punto, levigata; NaN dove non si può sapere. */
 private fun pointSpeeds(points: List<TrackPoint>): FloatArray {
@@ -186,10 +201,15 @@ private fun pointSpeeds(points: List<TrackPoint>): FloatArray {
         android.location.Location.distanceBetween(q.lat, q.lon, p.lat, p.lon, d)
         raw[i] = d[0] / ((p.t - q.t) / 1000f)
     }
-    val out = FloatArray(points.size) { Float.NaN }
+    return smooth(raw, 2)
+}
+
+/** Media mobile su [w] punti per lato, ignorando i NaN. */
+private fun smooth(raw: FloatArray, w: Int): FloatArray {
+    val out = FloatArray(raw.size) { Float.NaN }
     for (i in raw.indices) {
         var sum = 0f; var n = 0
-        for (j in (i - 2).coerceAtLeast(0)..(i + 2).coerceAtMost(raw.lastIndex)) {
+        for (j in (i - w).coerceAtLeast(0)..(i + w).coerceAtMost(raw.lastIndex)) {
             if (!raw[j].isNaN()) { sum += raw[j]; n++ }
         }
         if (n > 0) out[i] = sum / n
@@ -197,20 +217,60 @@ private fun pointSpeeds(points: List<TrackPoint>): FloatArray {
     return out
 }
 
-/** Intervallo di velocità della legenda (5°–95° percentile), oppure null se la traccia non ha velocità. */
-private fun speedRange(speeds: FloatArray): Pair<Float, Float>? {
-    val v = speeds.filter { !it.isNaN() }.sorted()
+/** Quota levigata di ogni punto (m). */
+private fun pointAlts(points: List<TrackPoint>): FloatArray =
+    smooth(FloatArray(points.size) { points[it].alt.toFloat().let { a -> if (a.isNaN()) Float.NaN else a } }, 2)
+
+/** Pendenza (%) di ogni punto: dislivello su ~30 m di percorso attorno al punto. */
+private fun pointGrades(points: List<TrackPoint>): FloatArray {
+    val alts = pointAlts(points)
+    val n = points.size
+    val cum = DoubleArray(n)
+    val d = FloatArray(1)
+    for (i in 1 until n) {
+        android.location.Location.distanceBetween(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon, d)
+        cum[i] = cum[i - 1] + d[0]
+    }
+    val out = FloatArray(n) { Float.NaN }
+    var lo = 0; var hi = 0
+    for (i in 0 until n) {
+        while (lo < i && cum[i] - cum[lo] > 15.0) lo++
+        if (hi < i) hi = i
+        while (hi < n - 1 && cum[hi] - cum[i] < 15.0) hi++
+        val run = cum[hi] - cum[lo]
+        if (run >= 10.0 && !alts[hi].isNaN() && !alts[lo].isNaN()) out[i] = ((alts[hi] - alts[lo]) / run * 100.0).toFloat()
+    }
+    return smooth(out, 2)
+}
+
+private fun pointValues(points: List<TrackPoint>, mode: String): FloatArray = when (mode) {
+    "speed" -> pointSpeeds(points)
+    "alt" -> pointAlts(points)
+    "grade" -> pointGrades(points)
+    else -> FloatArray(0)
+}
+
+/** Intervallo della legenda (5°–95° percentile; per la pendenza simmetrico), oppure null se non c'è nulla da mostrare. */
+private fun valueRange(values: FloatArray, mode: String): Pair<Float, Float>? {
+    val v = values.filter { !it.isNaN() }.sorted()
     if (v.size < 2) return null
     val lo = v[(v.size * 0.05f).toInt().coerceIn(0, v.lastIndex)]
     val hi = v[(v.size * 0.95f).toInt().coerceIn(0, v.lastIndex)]
-    return if (hi - lo < 0.3f) null else lo to hi
+    return when (mode) {
+        "grade" -> {
+            val a = maxOf(Math.abs(lo), Math.abs(hi)).coerceAtLeast(3f)
+            -a to a
+        }
+        "alt" -> if (hi - lo < 3f) null else lo to hi
+        else -> if (hi - lo < 0.3f) null else lo to hi
+    }
 }
 
 private class ColoredRun(val color: Int, val pts: List<GeoPoint>)
 
 /** Tratti di traccia già colorati in base alla velocità (a gradini, per non avere troppi disegni). */
 private fun coloredRuns(
-    points: List<TrackPoint>, speeds: FloatArray, lo: Float, hi: Float, limit: Int = 6000
+    points: List<TrackPoint>, speeds: FloatArray, mode: String, lo: Float, hi: Float, limit: Int = 6000
 ): List<ColoredRun> {
     if (points.isEmpty()) return emptyList()
     val step = (points.size / limit).coerceAtLeast(1)
@@ -223,7 +283,7 @@ private fun coloredRuns(
         val p = points[i]
         val gp = GeoPoint(p.lat, p.lon)
         if (p.seg != seg) {
-            if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket.coerceAtLeast(0)), cur))
+            if (cur.size >= 2) out.add(ColoredRun(bucketColor(mode, bucket.coerceAtLeast(0)), cur))
             cur = ArrayList(); seg = p.seg; bucket = -1
         }
         val s = speeds[i]
@@ -231,37 +291,52 @@ private fun coloredRuns(
         else (((s - lo) / (hi - lo)) * SPEED_BUCKETS).toInt().coerceIn(0, SPEED_BUCKETS - 1)
         if (bucket >= 0 && b != bucket) {
             cur.add(gp)
-            if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket), cur))
+            if (cur.size >= 2) out.add(ColoredRun(bucketColor(mode, bucket), cur))
             cur = ArrayList()
         }
         bucket = b
         cur.add(gp)
     }
-    if (cur.size >= 2) out.add(ColoredRun(speedBucketColor(bucket.coerceAtLeast(0)), cur))
+    if (cur.size >= 2) out.add(ColoredRun(bucketColor(mode, bucket.coerceAtLeast(0)), cur))
     return out
 }
 
-/** Legenda dei colori della velocità. */
+/** Legenda dei colori; un tocco passa al modo successivo. */
 @Composable
-private fun SpeedLegend(lo: Float, hi: Float, units: String, modifier: Modifier) {
+private fun ColorLegend(
+    mode: String, lo: Float, hi: Float, units: String, modifier: Modifier, onClick: (() -> Unit)?
+) {
     val cs = MaterialTheme.colorScheme
-    val brush = Brush.horizontalGradient(List(SPEED_BUCKETS) { androidx.compose.ui.graphics.Color(speedBucketColor(it)) })
+    val brush = Brush.horizontalGradient(List(SPEED_BUCKETS) {
+        androidx.compose.ui.graphics.Color(bucketColor(mode, it))
+    })
+    val title = when (mode) {
+        "alt" -> "Quota"
+        "grade" -> "Pendenza"
+        else -> if (Format.speedMode == "pace") "Passo" else "Velocità"
+    }
+    fun label(v: Float): String = when (mode) {
+        "alt" -> Format.altitude(v.toDouble(), units)
+        "grade" -> Format.grade(v.toDouble())
+        else -> Format.speedValue(v.toDouble(), units)
+    }
     Column(
         modifier
             .clip(RoundedCornerShape(12.dp))
             .background(cs.surface.copy(alpha = 0.88f))
+            .let { if (onClick != null) it.clickable { onClick() } else it }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Text(
-            if (Format.speedMode == "pace") "Passo" else "Velocità",
-            fontSize = 11.sp, color = cs.onSurfaceVariant
-        )
+        Text(title, fontSize = 11.sp, color = cs.onSurfaceVariant)
         Box(Modifier.padding(top = 4.dp).width(130.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(brush))
-        Row(Modifier.padding(top = 3.dp).width(130.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
-            Text(Format.speedValue(lo.toDouble(), units), fontSize = 11.sp, color = cs.onSurface)
-            Text(Format.speedValue(hi.toDouble(), units), fontSize = 11.sp, color = cs.onSurface)
+        Row(
+            Modifier.padding(top = 3.dp).width(130.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+        ) {
+            Text(label(lo), fontSize = 11.sp, color = cs.onSurface)
+            Text(label(hi), fontSize = 11.sp, color = cs.onSurface)
         }
-        Text(Format.speedUnit(units), fontSize = 10.sp, color = cs.onSurfaceVariant)
+        if (mode == "speed") Text(Format.speedUnit(units), fontSize = 10.sp, color = cs.onSurfaceVariant)
     }
 }
 
@@ -287,8 +362,12 @@ fun TrackMap(
     imperial: Boolean = false,
     trackColor: String = "blue",
     trackWidth: Int = 5,
-    speedColors: Boolean = false,
+    colorBy: String = "off",
     units: String = "metric",
+    onLegendClick: (() -> Unit)? = null,
+    legendTop: androidx.compose.ui.unit.Dp = 0.dp,
+    guide: List<TrackPoint> = emptyList(),
+    guideKey: Long = 0L,
     night: Boolean = false,
     nightMethod: String = "invert",
     onMapReady: ((MapView) -> Unit)? = null,
@@ -327,13 +406,12 @@ fun TrackMap(
     }
 
     // velocità dei punti: si ricalcola solo quando la traccia cambia
-    val speeds = remember(version, points.size, speedColors) {
-        if (speedColors) pointSpeeds(points) else FloatArray(0)
-    }
-    val range = remember(speeds) { if (speeds.isEmpty()) null else speedRange(speeds) }
+    val speeds = remember(version, points.size, colorBy) { pointValues(points, colorBy) }
+    val range = remember(speeds, colorBy) { if (speeds.isEmpty()) null else valueRange(speeds, colorBy) }
 
     val fitted = remember { booleanArrayOf(false) }
     val zoomed = remember { booleanArrayOf(false) }
+    val fittedGuide = remember { longArrayOf(0L) }
 
     Box(modifier) {
     AndroidView(
@@ -357,8 +435,17 @@ fun TrackMap(
             )
             m.overlays.clear()
 
+            if (guide.size >= 2) {
+                val g = Polyline()
+                g.setPoints(drawSegments(guide).flatten())
+                g.outlinePaint.color = Color.parseColor("#B07E57C2")
+                g.outlinePaint.strokeWidth = (trackWidth + 3) * density
+                g.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                g.outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f * density, 10f * density), 0f)
+                m.overlays.add(g)
+            }
             if (range != null) {
-                for (run in coloredRuns(points, speeds, range.first, range.second)) {
+                for (run in coloredRuns(points, speeds, colorBy, range.first, range.second)) {
                     val line = Polyline()
                     line.setPoints(run.pts)
                     line.outlinePaint.color = run.color
@@ -429,10 +516,19 @@ fun TrackMap(
                 }
                 if (m.width > 0 && m.height > 0) doFit() else m.addOnFirstLayoutListener { _, _, _, _, _ -> doFit() }
             }
+            if (guide.isNotEmpty() && guideKey != fittedGuide[0]) {
+                fittedGuide[0] = guideKey
+                val box = BoundingBox.fromGeoPoints(guide.map { GeoPoint(it.lat, it.lon) })
+                val doFit = {
+                    try { m.zoomToBoundingBox(box, false, (64 * density).toInt()) } catch (_: Exception) {}
+                }
+                if (m.width > 0 && m.height > 0) doFit() else m.addOnFirstLayoutListener { _, _, _, _, _ -> doFit() }
+            }
             m.invalidate()
         }
     )
-    if (range != null) SpeedLegend(range.first, range.second, units, Modifier.align(Alignment.TopStart).padding(12.dp))
+    if (range != null) ColorLegend(colorBy, range.first, range.second, units,
+        Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 12.dp + legendTop), onLegendClick)
     }
 }
 

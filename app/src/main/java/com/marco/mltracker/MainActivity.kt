@@ -156,7 +156,8 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
                 DetailScreen(
                     id = d, prefs = prefs, store = store,
                     onBack = { detailId = null },
-                    onChanged = { listVersion++ }
+                    onChanged = { listVersion++ },
+                    onFollow = { detailId = null; tab = 0 }
                 )
             } else when (tab) {
                 0 -> RecordScreen(

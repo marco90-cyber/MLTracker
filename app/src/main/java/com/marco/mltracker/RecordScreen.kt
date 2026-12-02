@@ -231,8 +231,32 @@ fun RecordScreen(
     val stats = remember(snap.version) { Stats.compute(points) }
     val pois = remember(snap.trackId, poiVersion) { if (snap.trackId != 0L) store.pois(snap.trackId) else emptyList() }
 
+    // traccia salvata che sto seguendo
+    val guideTrack by produceState<Track?>(null, prefs.followId) {
+        value = if (prefs.followId != 0L)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.load(prefs.followId) }
+        else null
+    }
+    val guide = remember(guideTrack) { guideTrack?.takeIf { it.points.size >= 2 }?.let { FollowGuide(it.points) } }
+    LaunchedEffect(guideTrack?.id) { if (guideTrack != null) follow = false }
+
     val myLat = if (idle) loc?.latitude ?: Double.NaN else snap.lastLat
     val myLon = if (idle) loc?.longitude ?: Double.NaN else snap.lastLon
+    val fix = remember(guide, myLat, myLon) { guide?.locate(myLat, myLon) }
+    val offRoute = fix != null && fix.offM > prefs.offRouteM && fix.remainingM > 30.0
+    LaunchedEffect(offRoute) {
+        if (offRoute) {
+            Toast.makeText(ctx, "Sei fuori percorso", Toast.LENGTH_SHORT).show()
+            try {
+                @Suppress("DEPRECATION")
+                val vib = ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                if (Build.VERSION.SDK_INT >= 26)
+                    vib?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300), -1))
+                else @Suppress("DEPRECATION") vib?.vibrate(longArrayOf(0, 300, 150, 300), -1)
+            } catch (_: Exception) {}
+        }
+    }
+
     val bearing = if (idle) (if (loc != null && loc.hasBearing()) loc.bearing else Float.NaN) else snap.lastBearing
     val speedMs = if (idle) (if (loc != null && loc.hasSpeed()) loc.speed.toDouble() else 0.0) else snap.lastSpeed.toDouble()
     val accuracy = if (idle) (if (loc != null && loc.hasAccuracy()) loc.accuracy else -1f) else snap.lastAcc
@@ -306,11 +330,43 @@ fun RecordScreen(
                 follow = follow, rotate = prefs.rotateMap, bearing = bearing,
                 scaleBar = true, imperial = prefs.units == "imperial",
                 trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
-                speedColors = prefs.speedColors, units = prefs.units,
+                colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
                 night = rememberNightMap(prefs), nightMethod = prefs.nightMethod,
+                guide = guideTrack?.points ?: emptyList(), guideKey = guideTrack?.id ?: 0L,
+                legendTop = if (guideTrack != null) 64.dp else 0.dp,
                 onMapReady = { mapRef = it },
                 onUserMoved = { follow = false; touchTick++ }
             )
+
+            // banner "segui traccia"
+            val gt = guideTrack
+            if (gt != null) {
+                val arrived = fix != null && fix.remainingM <= 30.0
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = if (offRoute) cs.errorContainer else cs.secondaryContainer,
+                    contentColor = if (offRoute) cs.onErrorContainer else cs.onSecondaryContainer,
+                    shadowElevation = 4.dp
+                ) {
+                    Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(gt.name, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(
+                                when {
+                                    fix == null -> "In attesa della posizione… · ${Format.distance(gt.points.let { FollowGuide(it).totalM }, prefs.units)}"
+                                    arrived -> "Arrivato!"
+                                    offRoute -> "Fuori percorso di ${Format.length(fix.offM, prefs.units)} · restano ${Format.distance(fix.remainingM, prefs.units)}"
+                                    else -> "Sul percorso · restano ${Format.distance(fix.remainingM, prefs.units)}"
+                                },
+                                fontSize = 13.sp
+                            )
+                        }
+                        IconButton(onClick = { prefs.updateFollowId(0L) }) { Text("✕", fontSize = 18.sp) }
+                    }
+                }
+            }
 
             // zoom e mirino
             if (controlsVisible) Column(

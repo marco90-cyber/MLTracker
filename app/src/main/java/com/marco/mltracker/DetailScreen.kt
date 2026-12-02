@@ -123,7 +123,8 @@ fun DetailScreen(
     prefs: AppPrefs,
     store: TrackStore,
     onBack: () -> Unit,
-    onChanged: () -> Unit
+    onChanged: () -> Unit,
+    onFollow: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
@@ -194,6 +195,8 @@ fun DetailScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("Segui questa traccia") },
+                            onClick = { menuOpen = false; prefs.updateFollowId(t.id); onFollow() })
                         DropdownMenuItem(text = { Text("Google Maps (a piedi)") },
                             onClick = { menuOpen = false; openInGoogleMaps(ctx, t, walking = true) })
                         DropdownMenuItem(text = { Text("Google Maps (auto)") },
@@ -218,7 +221,7 @@ fun DetailScreen(
                     scaleBar = true,
                     imperial = u == "imperial",
                     trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
-                speedColors = prefs.speedColors, units = prefs.units,
+                colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
                     night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
                 )
             }

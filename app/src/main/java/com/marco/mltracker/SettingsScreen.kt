@@ -347,15 +347,21 @@ private fun InterfaceTab(prefs: AppPrefs) {
     Spacer(Modifier.height(16.dp))
 
     MLGroup("Traccia sulla mappa") {
-        MLSwitchRow(
-            "Colore in base alla velocità", "Dal rosso (lento) al verde (veloce), con la legenda",
-            prefs.speedColors
-        ) { prefs.updateSpeedColors(it) }
+        MLChoiceRow("Colora per", COLOR_MODES, prefs.colorBy) { prefs.updateColorBy(it) }
         MLChoiceRow("Colore", TRACK_COLORS, prefs.trackColor) { prefs.updateTrackColor(it) }
         MLSliderRow(
             "Spessore", "${prefs.trackWidth}",
             prefs.trackWidth.toFloat(), 2f..10f, steps = 7
         ) { prefs.updateTrackWidth(it.toInt()) }
+    }
+    Note("Con un colore per velocità, quota o pendenza la legenda compare sulla mappa; toccandola si passa al modo successivo.")
+    Spacer(Modifier.height(16.dp))
+
+    MLGroup("Segui una traccia") {
+        MLSliderRow(
+            "Avviso fuori percorso", "${prefs.offRouteM} m",
+            prefs.offRouteM.toFloat(), 20f..200f, steps = 8
+        ) { prefs.updateOffRouteM(((it / 10f).toInt() * 10)) }
     }
     Spacer(Modifier.height(16.dp))
 

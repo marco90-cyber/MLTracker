@@ -114,8 +114,16 @@ class AppPrefs private constructor(ctx: Context) {
     var trackWidth by mutableIntStateOf(sp.getInt("trackWidth", 5))
         private set
 
-    /** Colore della traccia in base alla velocità, con la legenda sulla mappa. */
-    var speedColors by mutableStateOf(sp.getBoolean("speedColors", true))
+    /** Come colorare la traccia: off, speed, alt, grade (con la legenda sulla mappa). */
+    var colorBy by mutableStateOf(s("colorBy", if (sp.getBoolean("speedColors", true)) "speed" else "off"))
+        private set
+
+    /** Traccia salvata che sto seguendo (0 = nessuna). */
+    var followId by mutableStateOf(sp.getLong("followId", 0L))
+        private set
+
+    /** Distanza dal percorso oltre cui scatta l'avviso (m). */
+    var offRouteM by mutableIntStateOf(sp.getInt("offRouteM", 50))
         private set
 
     var showZoom by mutableStateOf(sp.getBoolean("showZoom", true))
@@ -223,7 +231,11 @@ class AppPrefs private constructor(ctx: Context) {
     fun updateFollowMe(v: Boolean) { followMe = v; putB("followMe", v) }
     fun updateTrackColor(v: String) { trackColor = v; putS("trackColor", v) }
     fun updateTrackWidth(v: Int) { trackWidth = v; putI("trackWidth", v) }
-    fun updateSpeedColors(v: Boolean) { speedColors = v; putB("speedColors", v) }
+    fun updateColorBy(v: String) { colorBy = v; putS("colorBy", v) }
+    /** Passa al modo di colore successivo (velocità → quota → pendenza). */
+    fun cycleColorBy() = updateColorBy(when (colorBy) { "speed" -> "alt"; "alt" -> "grade"; else -> "speed" })
+    fun updateFollowId(v: Long) { followId = v; sp.edit().putLong("followId", v).apply() }
+    fun updateOffRouteM(v: Int) { offRouteM = v; putI("offRouteM", v) }
     fun updateShowZoom(v: Boolean) { showZoom = v; putB("showZoom", v) }
     fun updateShowLocate(v: Boolean) { showLocate = v; putB("showLocate", v) }
     fun updateShowPanel(v: Boolean) { showPanel = v; putB("showPanel", v) }
