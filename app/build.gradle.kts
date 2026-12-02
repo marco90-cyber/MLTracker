@@ -21,12 +21,21 @@ android {
     }
 
     signingConfigs {
-        // chiave fissa nel repo: ogni versione ha la stessa firma e si aggiorna sopra la precedente
+        // Se nei Secrets di GitHub c'è la chiave personale (KEYSTORE_FILE ecc.) si firma con quella;
+        // altrimenti si usa la vecchia chiave nel repo, così le build non si fermano mai.
         create("ml") {
-            storeFile = file("mltracker.keystore")
-            storePassword = "mltracker"
-            keyAlias = "mltracker"
-            keyPassword = "mltracker"
+            val ksFile = System.getenv("KEYSTORE_FILE")
+            if (!ksFile.isNullOrEmpty() && file(ksFile).exists()) {
+                storeFile = file(ksFile)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            } else {
+                storeFile = file("mltracker.keystore")
+                storePassword = "mltracker"
+                keyAlias = "mltracker"
+                keyPassword = "mltracker"
+            }
         }
     }
     buildTypes {
