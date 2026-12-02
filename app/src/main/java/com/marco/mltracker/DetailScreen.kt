@@ -48,6 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -164,6 +168,21 @@ fun DetailScreen(
     val u = prefs.units
     val cs = MaterialTheme.colorScheme
     var showMap by remember { mutableStateOf(false) }
+
+    // slider per scorrere la traccia
+    val scrub = remember(t) { TrackScrub(t.points) }
+    var cursorF by remember(t) { mutableFloatStateOf(-1f) }
+    var playing by remember { mutableStateOf(false) }
+    var playMul by remember { mutableIntStateOf(1) }
+    val cursor = if (cursorF < 0f || scrub.n == 0) -1 else cursorF.roundToInt().coerceIn(0, scrub.n - 1)
+    LaunchedEffect(playing, playMul) {
+        while (playing && scrub.n > 1) {
+            delay(50)
+            // x1 = tutta la traccia in circa 40 secondi
+            val next = cursorF.coerceAtLeast(0f) + scrub.n / (40f * 20f) * playMul
+            if (next >= scrub.n - 1) { cursorF = (scrub.n - 1).toFloat(); playing = false } else cursorF = next
+        }
+    }
     var menuOpen by remember { mutableStateOf(false) }
     var saveDialog by remember { mutableStateOf(false) }
 
@@ -220,6 +239,9 @@ fun DetailScreen(
                     showEnds = true,
                     scaleBar = true,
                     imperial = u == "imperial",
+                    cursorLat = if (cursor >= 0) t.points[cursor].lat else Double.NaN,
+                    cursorLon = if (cursor >= 0) t.points[cursor].lon else Double.NaN,
+                    onTrackTap = { cursorF = it.toFloat(); playing = false },
                     trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
                 colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
                     night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
@@ -251,7 +273,9 @@ fun DetailScreen(
                     "Velocità med. in movimento", if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "--- km/h", small = true)
                 HorizontalDivider(color = cs.outlineVariant)
 
-                LineChart("Grafico velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min")
+                LineChart("Grafico velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min",
+                    cursorX = if (cursor >= 0) scrub.xFor(cursor, axisSpeed).takeIf { !it.isNaN() } else null,
+                    onCursorX = { x -> cursorF = scrub.indexForX(x, axisSpeed).toFloat(); playing = false })
                 AxisSelector(axisSpeed) { axisSpeed = it }
                 HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
 
@@ -265,7 +289,9 @@ fun DetailScreen(
                     "Velocità verticale", vertSpeed, small = true)
                 HorizontalDivider(color = cs.outlineVariant)
 
-                LineChart("Grafico altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min")
+                LineChart("Grafico altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min",
+                    cursorX = if (cursor >= 0) scrub.xFor(cursor, axisAlt).takeIf { !it.isNaN() } else null,
+                    onCursorX = { x -> cursorF = scrub.indexForX(x, axisAlt).toFloat(); playing = false })
                 AxisSelector(axisAlt) { axisAlt = it }
                 HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
 
@@ -294,6 +320,20 @@ fun DetailScreen(
                 }
                 Spacer(Modifier.height(32.dp))
             }
+        }
+
+        // slider della traccia: sempre sulla mappa, nelle statistiche solo dopo aver scelto un punto
+        if (scrub.n >= 2 && (showMap || cursor >= 0)) {
+            ScrubPanel(
+                scrub = scrub, index = cursor, position = cursorF, units = u,
+                playing = playing, mul = playMul,
+                onSeek = { cursorF = it; playing = false },
+                onPlay = {
+                    if (!playing && cursorF >= scrub.n - 1) cursorF = 0f
+                    playing = !playing
+                },
+                onMul = { playMul = when (playMul) { 1 -> 2; 2 -> 4; 4 -> 8; else -> 1 } }
+            )
         }
     }
 

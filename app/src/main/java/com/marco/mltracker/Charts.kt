@@ -2,6 +2,10 @@ package com.marco.mltracker
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,9 +63,12 @@ fun LineChart(
     title: String,
     data: List<Pair<Float, Float>>,
     modifier: Modifier = Modifier,
-    xUnit: String = "km"
+    xUnit: String = "km",
+    cursorX: Float? = null,
+    onCursorX: ((Float) -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val onCursor by rememberUpdatedState(onCursorX)
     Column(modifier.fillMaxWidth().padding(16.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = cs.primary)
         if (data.size < 2) {
@@ -75,7 +82,20 @@ fun LineChart(
         val gridColor = cs.outlineVariant
         val textColor = cs.onSurfaceVariant.toArgb()
 
-        Canvas(Modifier.fillMaxWidth().height(190.dp).padding(top = 12.dp)) {
+        fun xAt(px: Float, width: Float, d: androidx.compose.ui.unit.Density): Float {
+            val left = with(d) { 44.dp.toPx() }
+            val pw = width - left - with(d) { 4.dp.toPx() }
+            return ((px - left) / pw * maxX).coerceIn(0f, maxX)
+        }
+        Canvas(
+            Modifier.fillMaxWidth().height(190.dp).padding(top = 12.dp)
+                .pointerInput(maxX) {
+                    detectTapGestures { o -> onCursor?.invoke(xAt(o.x, size.width.toFloat(), this)) }
+                }
+                .pointerInput(maxX) {
+                    detectHorizontalDragGestures { ch, _ -> ch.consume(); onCursor?.invoke(xAt(ch.position.x, size.width.toFloat(), this)) }
+                }
+        ) {
             val w = size.width
             val h = size.height
             val left = 44.dp.toPx()
@@ -132,6 +152,19 @@ fun LineChart(
                 Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f), Color.Transparent), startY = top, endY = top + ph)
             )
             drawPath(path, lineColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+            // cursore (slider della traccia)
+            if (cursorX != null) {
+                val cx = cursorX.coerceIn(0f, maxX)
+                val orange = Color(0xFFFF6D00)
+                drawLine(orange, Offset(xOf(cx), top), Offset(xOf(cx), top + ph), strokeWidth = 2.dp.toPx())
+                var k = data.indexOfFirst { it.first >= cx }
+                if (k < 0) k = data.lastIndex
+                val b = data[k]
+                val a = data[(k - 1).coerceAtLeast(0)]
+                val yv = if (b.first - a.first < 1e-6f) b.second else a.second + (b.second - a.second) * (cx - a.first) / (b.first - a.first)
+                drawCircle(orange, 5.dp.toPx(), Offset(xOf(cx), yOf(yv)))
+            }
         }
     }
 }

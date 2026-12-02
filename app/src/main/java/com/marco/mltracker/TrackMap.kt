@@ -34,6 +34,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -189,7 +191,7 @@ private fun bucketColor(mode: String, b: Int): Int {
 }
 
 /** Velocità (m/s) di ogni punto, levigata; NaN dove non si può sapere. */
-private fun pointSpeeds(points: List<TrackPoint>): FloatArray {
+internal fun pointSpeeds(points: List<TrackPoint>): FloatArray {
     val raw = FloatArray(points.size) { Float.NaN }
     val d = FloatArray(1)
     for (i in points.indices) {
@@ -222,7 +224,7 @@ private fun pointAlts(points: List<TrackPoint>): FloatArray =
     smooth(FloatArray(points.size) { points[it].alt.toFloat().let { a -> if (a.isNaN()) Float.NaN else a } }, 2)
 
 /** Pendenza (%) di ogni punto: dislivello su ~30 m di percorso attorno al punto. */
-private fun pointGrades(points: List<TrackPoint>): FloatArray {
+internal fun pointGrades(points: List<TrackPoint>): FloatArray {
     val alts = pointAlts(points)
     val n = points.size
     val cum = DoubleArray(n)
@@ -366,6 +368,9 @@ fun TrackMap(
     units: String = "metric",
     onLegendClick: (() -> Unit)? = null,
     legendTop: androidx.compose.ui.unit.Dp = 0.dp,
+    cursorLat: Double = Double.NaN,
+    cursorLon: Double = Double.NaN,
+    onTrackTap: ((Int) -> Unit)? = null,
     guide: List<TrackPoint> = emptyList(),
     guideKey: Long = 0L,
     night: Boolean = false,
@@ -434,6 +439,31 @@ fun TrackMap(
                 if (invert) org.osmdroid.views.overlay.TilesOverlay.INVERT_COLORS else null
             )
             m.overlays.clear()
+            if (onTrackTap != null && points.size >= 2) {
+                // un tocco sul percorso sceglie il punto più vicino (entro ~36 dp)
+                m.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                        if (p == null) return false
+                        val pr = m.projection
+                        val tap = pr.toPixels(p, null)
+                        val tmp = android.graphics.Point()
+                        var best = -1
+                        var bestD = Double.MAX_VALUE
+                        val gp = GeoPoint(0.0, 0.0)
+                        for (i in points.indices) {
+                            gp.setCoords(points[i].lat, points[i].lon)
+                            pr.toPixels(gp, tmp)
+                            val dx = (tmp.x - tap.x).toDouble(); val dy = (tmp.y - tap.y).toDouble()
+                            val d2 = dx * dx + dy * dy
+                            if (d2 < bestD) { bestD = d2; best = i }
+                        }
+                        val lim = 36 * density
+                        if (best >= 0 && bestD <= lim * lim) { onTrackTap(best); return true }
+                        return false
+                    }
+                    override fun longPressHelper(p: GeoPoint?): Boolean = false
+                }))
+            }
 
             if (guide.size >= 2) {
                 val g = Polyline()
@@ -451,6 +481,7 @@ fun TrackMap(
                     line.outlinePaint.color = run.color
                     line.outlinePaint.strokeWidth = trackWidth * density
                     line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    line.setOnClickListener { _, _, _ -> false }
                     m.overlays.add(line)
                 }
             } else for (seg in drawSegments(points)) {
@@ -482,6 +513,16 @@ fun TrackMap(
                 mk.title = p.name.ifBlank { "Punto" }
                 mk.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 m.overlays.add(mk)
+            }
+            if (!cursorLat.isNaN() && !cursorLon.isNaN()) {
+                val c = Marker(m)
+                c.position = GeoPoint(cursorLat, cursorLon)
+                c.icon = dot(Color.parseColor("#FF6D00"), (24 * density).toInt())
+                c.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                c.setInfoWindow(null)
+                c.setOnMarkerClickListener { _, _ -> true }
+                m.overlays.add(c)
+                m.controller.setCenter(c.position)
             }
             if (!myLat.isNaN() && !myLon.isNaN()) {
                 val me = Marker(m)
