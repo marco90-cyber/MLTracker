@@ -2,7 +2,8 @@ package com.marco.mltracker
 
 import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,6 +97,7 @@ fun Map3DView(
     var web by remember { mutableStateOf<WebView?>(null) }
     var exag by remember { mutableStateOf(1.5f) }
     var follow by remember { mutableStateOf(true) }
+    var status by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) { onDispose { web?.destroy(); web = null } }
 
@@ -107,21 +110,31 @@ fun Map3DView(
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = false
                     setBackgroundColor(0xFF101820.toInt())
+                    // pagina, stile e MapLibre sono incollati in un unico documento: niente richieste da intercettare
                     webViewClient = object : WebViewClient() {
-                        // la pagina e MapLibre arrivano dalle risorse dell'app
-                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            if (request.url.host != HOST) return null
-                            val path = request.url.path?.removePrefix("/") ?: return null
-                            return try {
-                                val mime = when (path.substringAfterLast('.')) {
-                                    "html" -> "text/html"; "js" -> "application/javascript"; "css" -> "text/css"; else -> "application/octet-stream"
-                                }
-                                WebResourceResponse(mime, "utf-8", c.assets.open(path))
-                            } catch (_: Exception) { null }
-                        }
                         override fun onPageFinished(view: WebView, url: String) { ready = true }
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                            if (request.isForMainFrame) status = "Errore pagina: " + error.description
+                        }
                     }
-                    loadUrl("https://$HOST/map3d/index.html")
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
+                            if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                                status = cm.message().take(160) + " (riga " + cm.lineNumber() + ")"
+                            return true
+                        }
+                    }
+                    try {
+                        val a = c.assets
+                        val page = a.open("map3d/index.html").bufferedReader().use { it.readText() }
+                            .replace("<link rel=\"stylesheet\" href=\"maplibre-gl.css\">",
+                                "<style>" + a.open("map3d/maplibre-gl.css").bufferedReader().use { it.readText() } + "</style>")
+                            .replace("<script src=\"maplibre-gl.js\"></script>",
+                                "<script>" + a.open("map3d/maplibre-gl.js").bufferedReader().use { it.readText() } + "</script>")
+                        loadDataWithBaseURL("https://$HOST/", page, "text/html", "utf-8", null)
+                    } catch (e: Exception) {
+                        status = "Non riesco a leggere la pagina 3D: " + e.message
+                    }
                     web = this
                 }
             }
@@ -138,6 +151,13 @@ fun Map3DView(
         }
         LaunchedEffect(ready, exag) { if (ready) web?.evaluateJavascript("setExag($exag)", null) }
         LaunchedEffect(ready, follow) { if (ready) web?.evaluateJavascript("setFollow($follow)", null) }
+
+        if (status.isNotEmpty()) {
+            Text(
+                status, fontSize = 11.sp, color = androidx.compose.ui.graphics.Color(0xFFFF8A80),
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+            )
+        }
 
         Surface(
             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(12.dp)),
