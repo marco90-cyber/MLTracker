@@ -168,6 +168,7 @@ fun DetailScreen(
     val u = prefs.units
     val cs = MaterialTheme.colorScheme
     var showMap by remember { mutableStateOf(false) }
+    var view3d by remember { mutableStateOf(false) }
 
     // slider per scorrere la traccia
     val scrub = remember(t) { TrackScrub(t.points) }
@@ -214,6 +215,8 @@ fun DetailScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text(if (view3d) "Vista 2D" else "Vista 3D") },
+                            onClick = { menuOpen = false; view3d = !view3d; if (view3d) showMap = true })
                         DropdownMenuItem(text = { Text("Segui questa traccia") },
                             onClick = { menuOpen = false; prefs.updateFollowId(t.id); onFollow() })
                         DropdownMenuItem(text = { Text("Google Maps (a piedi)") },
@@ -229,7 +232,7 @@ fun DetailScreen(
 
         if (showMap) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                TrackMap(
+                if (view3d) Map3DView(Modifier.fillMaxSize(), t, scrub, prefs, cursor) else TrackMap(
                     modifier = Modifier.fillMaxSize(),
                     style = prefs.mapStyle,
                     points = t.points,

@@ -170,7 +170,7 @@ private fun drawSegments(points: List<TrackPoint>, limit: Int = 6000): List<List
 }
 
 
-private const val SPEED_BUCKETS = 16
+internal const val SPEED_BUCKETS = 16
 
 /** Modi di colorare la traccia: nome interno e testo. */
 val COLOR_MODES = listOf(
@@ -184,7 +184,7 @@ val COLOR_MODES = listOf(
  * Colore del gradino [b]: velocità dal rosso (lento) al verde (veloce);
  * quota dal blu (bassa) al rosso (alta); pendenza dal blu (discesa) al verde (piano) al rosso (salita).
  */
-private fun bucketColor(mode: String, b: Int): Int {
+internal fun bucketColor(mode: String, b: Int): Int {
     val f = (b + 0.5f) / SPEED_BUCKETS
     val hue = if (mode == "speed") 120f * f else 220f * (1f - f)
     return Color.HSVToColor(floatArrayOf(hue, 0.85f, 0.92f))
@@ -245,7 +245,7 @@ internal fun pointGrades(points: List<TrackPoint>): FloatArray {
     return smooth(out, 2)
 }
 
-private fun pointValues(points: List<TrackPoint>, mode: String): FloatArray = when (mode) {
+internal fun pointValues(points: List<TrackPoint>, mode: String): FloatArray = when (mode) {
     "speed" -> pointSpeeds(points)
     "alt" -> pointAlts(points)
     "grade" -> pointGrades(points)
@@ -253,7 +253,7 @@ private fun pointValues(points: List<TrackPoint>, mode: String): FloatArray = wh
 }
 
 /** Intervallo della legenda (5°–95° percentile; per la pendenza simmetrico), oppure null se non c'è nulla da mostrare. */
-private fun valueRange(values: FloatArray, mode: String): Pair<Float, Float>? {
+internal fun valueRange(values: FloatArray, mode: String): Pair<Float, Float>? {
     val v = values.filter { !it.isNaN() }.sorted()
     if (v.size < 2) return null
     val lo = v[(v.size * 0.05f).toInt().coerceIn(0, v.lastIndex)]

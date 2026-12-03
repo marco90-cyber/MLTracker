@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+  html, body, #map { margin: 0; height: 100%; width: 100%; background: #101820; }
+  #msg { position: absolute; left: 0; right: 0; top: 45%; text-align: center; color: #cfd8dc;
+         font: 14px sans-serif; pointer-events: none; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: #FF6D00; border: 3px solid #fff;
+         box-shadow: 0 0 6px rgba(0,0,0,.6); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="msg">Carico la mappa 3D…</div>
+<script src="maplibre-gl.js"></script>
+<script>
+var map = null, marker = null, cfg = null, follow = true, cursorF = -1, pending = false;
+var GREY = 'rgba(144,144,144,0.55)';
+
+function baseSource(name) {
+  if (name === 'sat') return { tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], maxzoom: 19, attribution: '© Esri, Maxar, Earthstar Geographics' };
+  if (name === 'topo') return { tiles: ['https://a.tile.opentopomap.org/{z}/{x}/{y}.png', 'https://b.tile.opentopomap.org/{z}/{x}/{y}.png', 'https://c.tile.opentopomap.org/{z}/{x}/{y}.png'], maxzoom: 17, attribution: '© OpenTopoMap · © OpenStreetMap' };
+  return { tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], maxzoom: 19, attribution: '© OpenStreetMap contributors' };
+}
+
+function gradExpr(stops, cf) {
+  var e = ['interpolate', ['linear'], ['line-progress']];
+  var last = -1, i, cut = false, lastColor = stops[0][1];
+  function push(p, c) { if (p <= last) p = last + 1e-6; if (p > 1) return; e.push(p, c); last = p; lastColor = c; }
+  function colorAt(f) { var c = stops[0][1]; for (var k = 0; k < stops.length; k++) { if (stops[k][0] <= f) c = stops[k][1]; } return c; }
+  for (i = 0; i < stops.length; i++) {
+    var p = stops[i][0], c = stops[i][1];
+    if (cf < 0 || p <= cf) { push(p, c); }
+    else if (!cut) { cut = true; push(cf, colorAt(cf)); push(cf + 2e-6, GREY); }
+  }
+  if (cf >= 0 && !cut && cf < 1) { push(cf, lastColor); push(cf + 2e-6, GREY); }
+  if (last < 1) push(1, cut || (cf >= 0 && cf < 1) ? GREY : lastColor);
+  return e;
+}
+
+function applyGradient() {
+  if (!map || !cfg || !map.getLayer('t-line')) return;
+  map.setPaintProperty('t-line', 'line-gradient', gradExpr(cfg.stops, cursorF));
+}
+
+function posAt(f) {
+  var fr = cfg.fr, c = cfg.coords, lo = 0, hi = fr.length - 1;
+  if (f <= 0) return c[0];
+  if (f >= 1) return c[hi];
+  while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (fr[mid] <= f) lo = mid; else hi = mid; }
+  var span = fr[hi] - fr[lo], t = span > 1e-9 ? (f - fr[lo]) / span : 0;
+  return [c[lo][0] + (c[hi][0] - c[lo][0]) * t, c[lo][1] + (c[hi][1] - c[lo][1]) * t];
+}
+
+window.setTrack = function (c) {
+  cfg = c;
+  if (!map) {
+    var src = baseSource(c.base);
+    map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {
+          base: { type: 'raster', tiles: src.tiles, tileSize: 256, maxzoom: src.maxzoom, attribution: src.attribution },
+          dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 15 }
+        },
+        layers: [{ id: 'base', type: 'raster', source: 'base' }],
+        terrain: { source: 'dem', exaggeration: c.exag },
+        sky: { 'sky-color': '#7ea6d9', 'horizon-color': '#dfe9f5', 'fog-color': '#dfe9f5', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.2 }
+      },
+      center: c.coords[0], zoom: 12, pitch: 62, bearing: 0, maxPitch: 85, maxZoom: 18,
+      attributionControl: { compact: true }
+    });
+    map.on('load', function () {
+      document.getElementById('msg').style.display = 'none';
+      map.addSource('t', { type: 'geojson', lineMetrics: true, data: { type: 'Feature', geometry: { type: 'LineString', coordinates: cfg.coords } } });
+      map.addLayer({ id: 't-casing', type: 'line', source: 't', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.55 } });
+      map.addLayer({ id: 't-line', type: 'line', source: 't', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-width': 5, 'line-gradient': gradExpr(cfg.stops, cursorF) } });
+      var el = document.createElement('div'); el.className = 'dot';
+      marker = new maplibregl.Marker({ element: el }).setLngLat(cfg.coords[0]).addTo(map);
+      marker.getElement().style.display = 'none';
+      var b = new maplibregl.LngLatBounds(cfg.coords[0], cfg.coords[0]);
+      cfg.coords.forEach(function (p) { b.extend(p); });
+      map.fitBounds(b, { padding: 70, pitch: 62, bearing: 0, duration: 0 });
+      if (cursorF >= 0) window.setCursor(cursorF);
+    });
+  } else if (map.getSource('t')) {
+    map.getSource('t').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: cfg.coords } });
+    applyGradient();
+  }
+};
+
+window.setCursor = function (f) {
+  cursorF = f;
+  if (!map || !cfg || !marker) return;
+  if (f < 0) { marker.getElement().style.display = 'none'; applyGradient(); return; }
+  var p = posAt(f);
+  marker.getElement().style.display = '';
+  marker.setLngLat(p);
+  if (follow) map.jumpTo({ center: p });
+  if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; applyGradient(); }); }
+};
+
+window.setExag = function (x) { if (map && map.getTerrain) map.setTerrain({ source: 'dem', exaggeration: x }); };
+window.setFollow = function (b) { follow = b; };
+</script>
+</body>
+</html>
