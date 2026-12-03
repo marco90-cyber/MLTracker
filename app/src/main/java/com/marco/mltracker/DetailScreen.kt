@@ -239,6 +239,7 @@ fun DetailScreen(
                     showEnds = true,
                     scaleBar = true,
                     imperial = u == "imperial",
+                    doneIndex = cursor,
                     cursorLat = if (cursor >= 0) t.points[cursor].lat else Double.NaN,
                     cursorLon = if (cursor >= 0) t.points[cursor].lon else Double.NaN,
                     onTrackTap = { cursorF = it.toFloat(); playing = false },

@@ -368,6 +368,7 @@ fun TrackMap(
     units: String = "metric",
     onLegendClick: (() -> Unit)? = null,
     legendTop: androidx.compose.ui.unit.Dp = 0.dp,
+    doneIndex: Int = -1,
     cursorLat: Double = Double.NaN,
     cursorLon: Double = Double.NaN,
     onTrackTap: ((Int) -> Unit)? = null,
@@ -474,8 +475,22 @@ fun TrackMap(
                 g.outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f * density, 10f * density), 0f)
                 m.overlays.add(g)
             }
+            // con lo slider: la parte già fatta a colori, il resto sbiadito
+            val done = if (doneIndex in 0 until points.size) points.subList(0, doneIndex + 1) else points
+            if (doneIndex in 0 until points.size - 1) {
+                for (seg in drawSegments(points.subList(doneIndex, points.size))) {
+                    if (seg.size < 2) continue
+                    val rest = Polyline()
+                    rest.setPoints(seg)
+                    rest.outlinePaint.color = Color.parseColor("#80909090")
+                    rest.outlinePaint.strokeWidth = trackWidth * density
+                    rest.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    rest.setOnClickListener { _, _, _ -> false }
+                    m.overlays.add(rest)
+                }
+            }
             if (range != null) {
-                for (run in coloredRuns(points, speeds, colorBy, range.first, range.second)) {
+                for (run in coloredRuns(done, speeds, colorBy, range.first, range.second)) {
                     val line = Polyline()
                     line.setPoints(run.pts)
                     line.outlinePaint.color = run.color
@@ -484,7 +499,7 @@ fun TrackMap(
                     line.setOnClickListener { _, _, _ -> false }
                     m.overlays.add(line)
                 }
-            } else for (seg in drawSegments(points)) {
+            } else for (seg in drawSegments(done)) {
                 if (seg.size < 2) continue
                 val line = Polyline()
                 line.setPoints(seg)
