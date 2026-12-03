@@ -17,7 +17,7 @@
 <div id="msg">Carico la mappa 3D…</div>
 <script src="maplibre-gl.js"></script>
 <script>
-var map = null, marker = null, cfg = null, follow = true, cursorF = -1, pending = false;
+var map = null, marker = null, cfg = null, follow = true, cursorF = -1, pending = false, loaded = false, exagNow = 1.5;
 var GREY = 'rgba(144,144,144,0.55)';
 
 function baseSource(name) {
@@ -68,13 +68,14 @@ window.setTrack = function (c) {
           dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 15 }
         },
         layers: [{ id: 'base', type: 'raster', source: 'base' }],
-        terrain: { source: 'dem', exaggeration: c.exag },
+        terrain: { source: 'dem', exaggeration: exagNow },
         sky: { 'sky-color': '#7ea6d9', 'horizon-color': '#dfe9f5', 'fog-color': '#dfe9f5', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.2 }
       },
       center: c.coords[0], zoom: 12, pitch: 62, bearing: 0, maxPitch: 85, maxZoom: 18,
       attributionControl: { compact: true }
     });
     map.on('load', function () {
+      loaded = true;
       document.getElementById('msg').style.display = 'none';
       map.addSource('t', { type: 'geojson', lineMetrics: true, data: { type: 'Feature', geometry: { type: 'LineString', coordinates: cfg.coords } } });
       map.addLayer({ id: 't-casing', type: 'line', source: 't', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.55 } });
@@ -87,7 +88,7 @@ window.setTrack = function (c) {
       map.fitBounds(b, { padding: 70, pitch: 62, bearing: 0, duration: 0 });
       if (cursorF >= 0) window.setCursor(cursorF);
     });
-  } else if (map.getSource('t')) {
+  } else if (loaded && map.getSource('t')) {
     map.getSource('t').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: cfg.coords } });
     applyGradient();
   }
@@ -104,7 +105,7 @@ window.setCursor = function (f) {
   if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; applyGradient(); }); }
 };
 
-window.setExag = function (x) { if (map && map.getTerrain) map.setTerrain({ source: 'dem', exaggeration: x }); };
+window.setExag = function (x) { exagNow = x; if (map && loaded) map.setTerrain({ source: 'dem', exaggeration: x }); };
 window.setFollow = function (b) { follow = b; };
 </script>
 </body>
