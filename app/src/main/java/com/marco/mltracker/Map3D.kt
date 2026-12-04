@@ -98,6 +98,7 @@ fun Map3DView(
     var exag by remember { mutableStateOf(1.5f) }
     var follow by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("") }
+    var info by remember { mutableStateOf("Carico la vista 3D…") }
 
     DisposableEffect(Unit) { onDispose { web?.destroy(); web = null } }
 
@@ -121,6 +122,7 @@ fun Map3DView(
                         override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
                             if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
                                 status = cm.message().take(160) + " (riga " + cm.lineNumber() + ")"
+                            else if (cm.message().startsWith("3D:")) info = cm.message()
                             return true
                         }
                     }
@@ -152,6 +154,10 @@ fun Map3DView(
         LaunchedEffect(ready, exag) { if (ready) web?.evaluateJavascript("setExag($exag)", null) }
         LaunchedEffect(ready, follow) { if (ready) web?.evaluateJavascript("setFollow($follow)", null) }
 
+        Text(
+            info, fontSize = 11.sp, color = androidx.compose.ui.graphics.Color(0xFFB0BEC5),
+            modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+        )
         if (status.isNotEmpty()) {
             Text(
                 status, fontSize = 11.sp, color = androidx.compose.ui.graphics.Color(0xFFFF8A80),

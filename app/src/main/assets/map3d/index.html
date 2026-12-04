@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="stylesheet" href="maplibre-gl.css">
 <style>
-  html, body, #map { margin: 0; height: 100%; width: 100%; background: #101820; }
+  html, body, #map { margin: 0; height: 100%; width: 100%; background: #2b3d52; }
   #msg { position: absolute; left: 0; right: 0; top: 45%; text-align: center; color: #cfd8dc;
          font: 14px sans-serif; pointer-events: none; }
   .dot { width: 22px; height: 22px; border-radius: 50%; background: #FF6D00; border: 3px solid #fff;
@@ -74,8 +74,15 @@ window.setTrack = function (c) {
       center: c.coords[0], zoom: 12, pitch: 62, bearing: 0, maxPitch: 85, maxZoom: 18,
       attributionControl: { compact: true }
     });
+    map.on('error', function (e) {
+      var m = (e && e.error && (e.error.message || e.error.status)) || (e && e.message) || 'errore';
+      console.error('Mappa: ' + m + (e && e.sourceId ? ' [' + e.sourceId + ']' : ''));
+    });
+    var idleOnce = false;
+    map.on('idle', function () { if (!idleOnce) { idleOnce = true; console.log('3D: mappa pronta'); } });
     map.on('load', function () {
       loaded = true;
+      console.log('3D: stile caricato');
       document.getElementById('msg').style.display = 'none';
       map.addSource('t', { type: 'geojson', lineMetrics: true, data: { type: 'Feature', geometry: { type: 'LineString', coordinates: cfg.coords } } });
       map.addLayer({ id: 't-casing', type: 'line', source: 't', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.55 } });
