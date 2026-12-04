@@ -14,7 +14,10 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -497,6 +500,7 @@ private fun DataTab(prefs: AppPrefs) {
 private fun AdvancedTab(prefs: AppPrefs) {
     val ctx = LocalContext.current
     var askDelete by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -527,11 +531,51 @@ private fun AdvancedTab(prefs: AppPrefs) {
     }
     Spacer(Modifier.height(16.dp))
 
+    MLGroup("Diagnostica") {
+        MLNavRow(
+            title = "Registro vista 3D",
+            subtitle = "Dettagli tecnici per capire cosa non va; puoi copiarli e mandarmeli",
+            onClick = { showLog = true }
+        )
+    }
+    Spacer(Modifier.height(16.dp))
+
     MLGroup("Elimina") {
         MLNavRow(
             title = "Elimina tutte le tracce",
             subtitle = "Non si può annullare: fai prima una copia",
             onClick = { askDelete = true }
+        )
+    }
+
+    if (showLog) {
+        val logText = DiagLog.version.let { DiagLog.text() }
+        AlertDialog(
+            onDismissRequest = { showLog = false },
+            title = { Text("Registro vista 3D") },
+            text = {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.height(380.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())
+                ) {
+                    Text(
+                        if (logText.isEmpty()) "Vuoto: apri prima una traccia in Vista 3D." else logText,
+                        fontSize = 10.sp, lineHeight = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("MLTracker 3D", logText))
+                    Toast.makeText(ctx, "Registro copiato", Toast.LENGTH_SHORT).show()
+                }) { Text("Copia") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { DiagLog.clear() }) { Text("Cancella") }
+                    TextButton(onClick = { showLog = false }) { Text("Chiudi") }
+                }
+            }
         )
     }
 

@@ -113,13 +113,15 @@ fun Map3DView(
                     setBackgroundColor(0xFF101820.toInt())
                     // pagina, stile e MapLibre sono incollati in un unico documento: niente richieste da intercettare
                     webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) { ready = true }
+                        override fun onPageFinished(view: WebView, url: String) { ready = true; DiagLog.add("WV", "pagina caricata") }
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                            DiagLog.add("WV", "errore " + request.url + " : " + error.description)
                             if (request.isForMainFrame) status = "Errore pagina: " + error.description
                         }
                     }
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
+                            DiagLog.add("JS", cm.message() + " [" + cm.messageLevel().name.first() + ":" + cm.lineNumber() + "]")
                             if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
                                 status = cm.message().take(160) + " (riga " + cm.lineNumber() + ")"
                             else if (cm.message().startsWith("3D:")) info = cm.message()
@@ -133,6 +135,8 @@ fun Map3DView(
                                 "<style>" + a.open("map3d/maplibre-gl.css").bufferedReader().use { it.readText() } + "</style>")
                             .replace("<script src=\"maplibre-gl.js\"></script>",
                                 "<script>" + a.open("map3d/maplibre-gl.js").bufferedReader().use { it.readText() } + "</script>")
+                        DiagLog.add("APP", "avvio vista 3D, android " + android.os.Build.VERSION.SDK_INT + " " + android.os.Build.MODEL +
+                            ", WebView " + (try { WebView.getCurrentWebViewPackage()?.versionName } catch (_: Exception) { "?" }) + ", pagina " + page.length + " car.")
                         loadDataWithBaseURL("https://$HOST/", page, "text/html", "utf-8", null)
                     } catch (e: Exception) {
                         status = "Non riesco a leggere la pagina 3D: " + e.message
@@ -143,7 +147,11 @@ fun Map3DView(
         )
 
         LaunchedEffect(ready, track.id, prefs.colorBy, prefs.trackColor) {
-            if (ready) web?.evaluateJavascript("setTrack(" + buildTrackJson(track, scrub, prefs) + ")", null)
+            if (ready) {
+                val json = buildTrackJson(track, scrub, prefs)
+                DiagLog.add("APP", "invio traccia: " + track.points.size + " punti, json " + json.length + " car., colora per " + prefs.colorBy + ", mappa " + prefs.mapStyle)
+                web?.evaluateJavascript("setTrack($json)") { DiagLog.add("APP", "setTrack eseguito -> " + it) }
+            }
         }
         LaunchedEffect(ready, cursor) {
             if (ready) {
@@ -171,8 +179,8 @@ fun Map3DView(
         ) {
             Row {
                 TextButton(onClick = {
-                    exag = when (exag) { 1f -> 1.5f; 1.5f -> 2f; 2f -> 3f; else -> 1f }
-                }) { Text("Rilievo ×" + String.format(Locale.US, "%.1f", exag).removeSuffix(".0")) }
+                    exag = when (exag) { 1f -> 1.5f; 1.5f -> 2f; 2f -> 3f; 3f -> 0f; else -> 1f }
+                }) { Text(if (exag <= 0f) "Rilievo off" else "Rilievo ×" + String.format(Locale.US, "%.1f", exag).removeSuffix(".0")) }
                 TextButton(onClick = { follow = !follow }) { Text(if (follow) "Segui ✓" else "Segui") }
             }
         }

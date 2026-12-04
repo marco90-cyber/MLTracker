@@ -17,6 +17,21 @@
 <div id="msg">Carico la mappa 3D…</div>
 <script src="maplibre-gl.js"></script>
 <script>
+function L(s) { console.log('· ' + s); }
+window.onerror = function (m, src, line, col) { console.error('onerror: ' + m + ' @' + line + ':' + col); };
+(function probe() {
+  try {
+    L('UA ' + navigator.userAgent);
+    L('finestra ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio);
+    var cv = document.createElement('canvas');
+    var gl = cv.getContext('webgl2') || cv.getContext('webgl');
+    if (!gl) { console.error('WebGL NON disponibile'); return; }
+    L('WebGL ' + (window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext ? '2' : '1'));
+    var e = gl.getExtension('WEBGL_debug_renderer_info');
+    if (e) L('GPU ' + gl.getParameter(e.UNMASKED_VENDOR_WEBGL) + ' / ' + gl.getParameter(e.UNMASKED_RENDERER_WEBGL));
+    L('maxTexture ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) + ' floatTex ' + !!gl.getExtension('OES_texture_float') + ' halfFloat ' + !!gl.getExtension('OES_texture_half_float'));
+  } catch (x) { console.error('probe: ' + x); }
+})();
 var map = null, marker = null, cfg = null, follow = true, cursorF = -1, pending = false, loaded = false, exagNow = 1.5;
 var GREY = 'rgba(144,144,144,0.55)';
 
@@ -57,6 +72,7 @@ function posAt(f) {
 
 window.setTrack = function (c) {
   cfg = c;
+  L('setTrack punti ' + c.coords.length + ' stops ' + c.stops.length + ' primo ' + JSON.stringify(c.coords[0]) + ' base ' + c.base);
   if (!map) {
     var src = baseSource(c.base);
     map = new maplibregl.Map({
@@ -74,6 +90,20 @@ window.setTrack = function (c) {
       center: c.coords[0], zoom: 12, pitch: 62, bearing: 0, maxPitch: 85, maxZoom: 18,
       attributionControl: { compact: true }
     });
+    var tilesOk = 0, tilesErr = 0;
+    map.on('sourcedata', function (e) { if (e.tile && e.isSourceLoaded !== undefined) { tilesOk++; } });
+    map.once('render', function () { L('primo frame disegnato'); });
+    [800, 2500, 6000].forEach(function (ms) {
+      setTimeout(function () {
+        try {
+          var cv = map.getCanvas(), ct = map.getContainer();
+          L('t+' + ms + ' centro ' + JSON.stringify(map.getCenter()) + ' zoom ' + map.getZoom().toFixed(2) + ' pitch ' + map.getPitch().toFixed(0) +
+            ' bearing ' + map.getBearing().toFixed(0) + ' canvas ' + cv.width + 'x' + cv.height + ' contenitore ' + ct.clientWidth + 'x' + ct.clientHeight);
+          L('t+' + ms + ' stile ' + map.isStyleLoaded() + ' tessere ' + map.areTilesLoaded() + ' eventi tessere ' + tilesOk +
+            ' terreno ' + JSON.stringify(map.getTerrain ? map.getTerrain() : null) + ' livelli ' + (map.getStyle().layers || []).map(function (l) { return l.id; }).join(','));
+        } catch (x) { console.error('diag: ' + x); }
+      }, ms);
+    });
     map.on('error', function (e) {
       var m = (e && e.error && (e.error.message || e.error.status)) || (e && e.message) || 'errore';
       console.error('Mappa: ' + m + (e && e.sourceId ? ' [' + e.sourceId + ']' : ''));
@@ -90,9 +120,17 @@ window.setTrack = function (c) {
       var el = document.createElement('div'); el.className = 'dot';
       marker = new maplibregl.Marker({ element: el }).setLngLat(cfg.coords[0]).addTo(map);
       marker.getElement().style.display = 'none';
+      map.resize();
       var b = new maplibregl.LngLatBounds(cfg.coords[0], cfg.coords[0]);
       cfg.coords.forEach(function (p) { b.extend(p); });
-      map.fitBounds(b, { padding: 70, pitch: 62, bearing: 0, duration: 0 });
+      L('bounds ' + JSON.stringify(b.toArray()));
+      requestAnimationFrame(function () {
+        map.resize();
+        map.fitBounds(b, { padding: 70, pitch: 62, bearing: 0, duration: 0, maxZoom: 16 });
+        var z = map.getZoom();
+        if (!(z > 0) || isNaN(z)) { L('fitBounds non valido (zoom ' + z + '), uso il centro'); map.jumpTo({ center: cfg.coords[0], zoom: 14, pitch: 60 }); }
+      });
+      setTimeout(function () { map.resize(); }, 600);
       if (cursorF >= 0) window.setCursor(cursorF);
     });
   } else if (loaded && map.getSource('t')) {
@@ -112,7 +150,7 @@ window.setCursor = function (f) {
   if (!pending) { pending = true; requestAnimationFrame(function () { pending = false; applyGradient(); }); }
 };
 
-window.setExag = function (x) { exagNow = x; if (map && loaded) map.setTerrain({ source: 'dem', exaggeration: x }); };
+window.setExag = function (x) { exagNow = x; L('rilievo ' + x); if (map && loaded) { if (x <= 0) map.setTerrain(null); else map.setTerrain({ source: 'dem', exaggeration: x }); } };
 window.setFollow = function (b) { follow = b; };
 </script>
 </body>
