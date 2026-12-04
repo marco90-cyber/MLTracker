@@ -33,6 +33,15 @@ window.onerror = function (m, src, line, col) { console.error('onerror: ' + m + 
     L('maxTexture ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) + ' floatTex ' + !!gl.getExtension('OES_texture_float') + ' halfFloat ' + !!gl.getExtension('OES_texture_half_float'));
   } catch (x) { console.error('probe: ' + x); }
 })();
+function fitBox() {
+  var el = document.getElementById('map');
+  var hh = window.innerHeight || document.documentElement.clientHeight || 600;
+  var ww = window.innerWidth || document.documentElement.clientWidth || 400;
+  el.style.position = 'fixed'; el.style.left = '0'; el.style.top = '0';
+  el.style.width = ww + 'px'; el.style.height = hh + 'px';
+  if (window.map) window.map.resize();
+}
+window.addEventListener('resize', fitBox);
 var map = null, marker = null, cfg = null, follow = true, cursorF = -1, pending = false, loaded = false, exagNow = 1.5;
 var GREY = 'rgba(144,144,144,0.55)';
 
@@ -75,6 +84,7 @@ window.setTrack = function (c) {
   cfg = c;
   L('setTrack punti ' + c.coords.length + ' stops ' + c.stops.length + ' primo ' + JSON.stringify(c.coords[0]) + ' base ' + c.base);
   if (!map) {
+    fitBox();
     var src = baseSource(c.base);
     map = new maplibregl.Map({
       container: 'map',
@@ -99,7 +109,7 @@ window.setTrack = function (c) {
         try {
           var cv = map.getCanvas(), ct = map.getContainer();
           L('t+' + ms + ' centro ' + JSON.stringify(map.getCenter()) + ' zoom ' + map.getZoom().toFixed(2) + ' pitch ' + map.getPitch().toFixed(0) +
-            ' bearing ' + map.getBearing().toFixed(0) + ' canvas ' + cv.width + 'x' + cv.height + ' contenitore ' + ct.clientWidth + 'x' + ct.clientHeight);
+            ' bearing ' + map.getBearing().toFixed(0) + ' finestra ' + innerWidth + 'x' + innerHeight + ' html ' + document.documentElement.clientHeight + ' css ' + getComputedStyle(ct).position + '/' + getComputedStyle(ct).height + ' canvas ' + cv.width + 'x' + cv.height + ' contenitore ' + ct.clientWidth + 'x' + ct.clientHeight);
           L('t+' + ms + ' stile ' + map.isStyleLoaded() + ' tessere ' + map.areTilesLoaded() + ' eventi tessere ' + tilesOk +
             ' terreno ' + JSON.stringify(map.getTerrain ? map.getTerrain() : null) + ' livelli ' + (map.getStyle().layers || []).map(function (l) { return l.id; }).join(','));
         } catch (x) { console.error('diag: ' + x); }
@@ -121,17 +131,17 @@ window.setTrack = function (c) {
       var el = document.createElement('div'); el.className = 'dot';
       marker = new maplibregl.Marker({ element: el }).setLngLat(cfg.coords[0]).addTo(map);
       marker.getElement().style.display = 'none';
-      map.resize();
+      fitBox();
       var b = new maplibregl.LngLatBounds(cfg.coords[0], cfg.coords[0]);
       cfg.coords.forEach(function (p) { b.extend(p); });
       L('bounds ' + JSON.stringify(b.toArray()));
       requestAnimationFrame(function () {
-        map.resize();
+        fitBox();
         map.fitBounds(b, { padding: 70, pitch: 62, bearing: 0, duration: 0, maxZoom: 16 });
         var z = map.getZoom();
         if (!(z > 0) || isNaN(z)) { L('fitBounds non valido (zoom ' + z + '), uso il centro'); map.jumpTo({ center: cfg.coords[0], zoom: 14, pitch: 60 }); }
       });
-      setTimeout(function () { map.resize(); }, 600);
+      setTimeout(fitBox, 300); setTimeout(fitBox, 900);
       if (cursorF >= 0) window.setCursor(cursorF);
     });
   } else if (loaded && map.getSource('t')) {
