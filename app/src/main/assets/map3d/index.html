@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="stylesheet" href="maplibre-gl.css">
 <style>
-  html, body, #map { margin: 0; height: 100%; width: 100%; background: #2b3d52; }
+  html, body { margin: 0; height: 100%; width: 100%; background: #2b3d52; overflow: hidden; }
+  #map { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #2b3d52; }
   #msg { position: absolute; left: 0; right: 0; top: 45%; text-align: center; color: #cfd8dc;
          font: 14px sans-serif; pointer-events: none; }
   .dot { width: 22px; height: 22px; border-radius: 50%; background: #FF6D00; border: 3px solid #fff;
