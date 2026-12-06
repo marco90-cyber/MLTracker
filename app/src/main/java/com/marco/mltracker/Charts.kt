@@ -66,12 +66,13 @@ fun LineChart(
     modifier: Modifier = Modifier,
     xUnit: String = "km",
     cursorX: Float? = null,
-    onCursorX: ((Float) -> Unit)? = null
+    onCursorX: ((Float) -> Unit)? = null,
+    compact: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     val onCursor by rememberUpdatedState(onCursorX)
-    Column(modifier.fillMaxWidth().padding(16.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = cs.primary)
+    Column(modifier.fillMaxWidth().padding(if (compact) androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp) else androidx.compose.foundation.layout.PaddingValues(16.dp))) {
+        if (!compact) Text(title, style = MaterialTheme.typography.titleSmall, color = cs.primary)
         if (data.size < 2) {
             Text("Dati non disponibili", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp))
@@ -89,7 +90,7 @@ fun LineChart(
             return ((px - left) / pw * maxX).coerceIn(0f, maxX)
         }
         Canvas(
-            Modifier.fillMaxWidth().height(190.dp).padding(top = 12.dp)
+            Modifier.fillMaxWidth().height(if (compact) 96.dp else 190.dp).padding(top = if (compact) 4.dp else 12.dp)
                 .pointerInput(maxX) {
                     detectTapGestures { o -> onCursor?.invoke(xAt(o.x, size.width.toFloat(), this)) }
                 }

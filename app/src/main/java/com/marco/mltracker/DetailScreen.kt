@@ -169,6 +169,7 @@ fun DetailScreen(
     val cs = MaterialTheme.colorScheme
     var showMap by remember { mutableStateOf(false) }
     var view3d by remember { mutableStateOf(false) }
+    var mapChart by remember { mutableStateOf("alt") }
 
     // slider per scorrere la traccia
     val scrub = remember(t) { TrackScrub(t.points) }
@@ -377,6 +378,34 @@ fun DetailScreen(
                 onApplySplit = { propose(TrackEdit.split(t.points, t.pois, cuts)) },
                 onClose = { editMode = false; markA = -1; markB = -1; cuts = emptyList() }
             )
+        }
+
+        // grafico sulla mappa: altitudine o velocità, con il cursore dello slider
+        if (showMap && !editMode && scrub.n >= 2) {
+            Surface(color = cs.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((key, label) in listOf("alt" to "ALTITUDINE", "speed" to "VELOCITÀ")) {
+                            val sel = key == mapChart
+                            Surface(
+                                onClick = { mapChart = key },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sel) cs.primary else cs.surfaceContainerHigh,
+                                contentColor = if (sel) cs.onPrimary else cs.onSurface
+                            ) {
+                                Text(label, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            }
+                        }
+                    }
+                    if (mapChart == "alt") LineChart("Altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min",
+                        cursorX = if (cursor >= 0) scrub.xFor(cursor, axisAlt).takeIf { !it.isNaN() } else null,
+                        onCursorX = { x -> cursorF = scrub.indexForX(x, axisAlt).toFloat(); playing = false }, compact = true)
+                    else LineChart("Velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min",
+                        cursorX = if (cursor >= 0) scrub.xFor(cursor, axisSpeed).takeIf { !it.isNaN() } else null,
+                        onCursorX = { x -> cursorF = scrub.indexForX(x, axisSpeed).toFloat(); playing = false }, compact = true)
+                }
+            }
         }
 
         // slider della traccia: sempre sulla mappa, nelle statistiche solo dopo aver scelto un punto
