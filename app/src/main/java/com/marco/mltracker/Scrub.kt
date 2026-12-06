@@ -81,7 +81,7 @@ fun ScrubPanel(
     position: Float,
     units: String,
     playing: Boolean,
-    mul: Int,
+    mul: Float,
     onSeek: (Float) -> Unit,
     onPlay: () -> Unit,
     onMul: () -> Unit
@@ -101,7 +101,7 @@ fun ScrubPanel(
                     valueRange = 0f..(scrub.n - 1).coerceAtLeast(1).toFloat(),
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = onMul) { Text("×$mul", fontSize = 14.sp) }
+                TextButton(onClick = onMul) { Text("×" + (if (mul % 1f == 0f) mul.toInt().toString() else mul.toString().replace('.', ',')), fontSize = 14.sp) }
             }
             if (index >= 0) {
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

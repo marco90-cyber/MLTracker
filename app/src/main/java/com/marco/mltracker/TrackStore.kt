@@ -32,6 +32,15 @@ class TrackStore private constructor(private val ctx: Context) {
         return useId
     }
 
+    /** Crea una traccia nuova già con i suoi punti e punti di interesse (per l'editor). */
+    @Synchronized
+    fun createWith(name: String, points: List<TrackPoint>, pois: List<Poi>): Long {
+        val id = create(name, points.firstOrNull { it.t > 0 }?.t ?: System.currentTimeMillis())
+        writeAll(id, points)
+        writeMeta(id, name, pois)
+        return id
+    }
+
     fun defaultName(t: Long): String {
         val p = AppPrefs.get(ctx)
         val prefix = p.namePrefix.trim().ifEmpty { "Traccia" }

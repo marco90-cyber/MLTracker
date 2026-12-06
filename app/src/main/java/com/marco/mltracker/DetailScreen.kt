@@ -174,7 +174,7 @@ fun DetailScreen(
     val scrub = remember(t) { TrackScrub(t.points) }
     var cursorF by remember(t) { mutableFloatStateOf(-1f) }
     var playing by remember { mutableStateOf(false) }
-    var playMul by remember { mutableIntStateOf(1) }
+    var playMul by remember { mutableFloatStateOf(1f) }
     val cursor = if (cursorF < 0f || scrub.n == 0) -1 else cursorF.roundToInt().coerceIn(0, scrub.n - 1)
     LaunchedEffect(playing, playMul) {
         while (playing && scrub.n > 1) {
@@ -186,6 +186,36 @@ fun DetailScreen(
     }
     var menuOpen by remember { mutableStateOf(false) }
     var saveDialog by remember { mutableStateOf(false) }
+
+    // editor della traccia
+    var editMode by remember { mutableStateOf(false) }
+    var markA by remember(t) { mutableIntStateOf(-1) }
+    var markB by remember(t) { mutableIntStateOf(-1) }
+    var cuts by remember(t) { mutableStateOf(listOf<Int>()) }
+    var pending by remember { mutableStateOf<EditResult?>(null) }
+
+    fun propose(r: EditResult) {
+        if (r.parts.any { it.size < 2 }) {
+            Toast.makeText(ctx, "Ogni traccia deve avere almeno 2 punti", Toast.LENGTH_SHORT).show()
+        } else pending = r
+    }
+
+    fun applyEdit(r: EditResult, overwrite: Boolean) {
+        r.parts.forEachIndexed { i, part ->
+            if (overwrite && i == 0) {
+                store.writeAll(id, part)
+                store.setPois(id, r.pois[i])
+            } else {
+                val nm = if (r.parts.size > 1) "${t.name} (${i + 1})" else "${t.name} (modificata)"
+                store.createWith(nm, part, r.pois[i])
+            }
+        }
+        pending = null
+        markA = -1; markB = -1; cuts = emptyList(); cursorF = -1f; playing = false
+        version++
+        onChanged()
+        Toast.makeText(ctx, if (r.parts.size > 1) "Create ${r.parts.size} tracce" else "Traccia modificata", Toast.LENGTH_SHORT).show()
+    }
 
     Column(Modifier.fillMaxSize().background(cs.background)) {
         // ---------------------------------------------------------------- barra in alto
@@ -223,6 +253,13 @@ fun DetailScreen(
                             onClick = { menuOpen = false; openInGoogleMaps(ctx, t, walking = true) })
                         DropdownMenuItem(text = { Text("Google Maps (auto)") },
                             onClick = { menuOpen = false; openInGoogleMaps(ctx, t, walking = false) })
+                        DropdownMenuItem(text = { Text("Modifica traccia (taglia, dividi)") }, onClick = {
+                            menuOpen = false
+                            val rec = RecState.state.value
+                            if (rec.status != RecStatus.IDLE && rec.trackId == id) {
+                                Toast.makeText(ctx, "Ferma prima la registrazione", Toast.LENGTH_SHORT).show()
+                            } else { editMode = true; showMap = true; view3d = false; playing = false }
+                        })
                         DropdownMenuItem(text = { Text("Rinomina") }, onClick = { menuOpen = false; rename = true })
                         DropdownMenuItem(text = { Text("Elimina") }, onClick = { menuOpen = false; confirmDelete = true })
                     }
@@ -326,6 +363,22 @@ fun DetailScreen(
             }
         }
 
+        if (editMode && scrub.n >= 2) {
+            EditPanel(
+                scrub = scrub, cursor = cursor, markA = markA, markB = markB, cuts = cuts, units = u,
+                onDeleteBefore = { propose(TrackEdit.keep(t.points, t.pois, cursor, scrub.n - 1)) },
+                onDeleteAfter = { propose(TrackEdit.keep(t.points, t.pois, 0, cursor)) },
+                onMarkA = { markA = cursor },
+                onMarkB = { markB = cursor },
+                onDeleteSelection = { propose(TrackEdit.remove(t.points, t.pois, markA, markB)) },
+                onKeepSelection = { propose(TrackEdit.keep(t.points, t.pois, markA, markB)) },
+                onAddCut = { cuts = (cuts + cursor).sorted() },
+                onClearCuts = { cuts = emptyList() },
+                onApplySplit = { propose(TrackEdit.split(t.points, t.pois, cuts)) },
+                onClose = { editMode = false; markA = -1; markB = -1; cuts = emptyList() }
+            )
+        }
+
         // slider della traccia: sempre sulla mappa, nelle statistiche solo dopo aver scelto un punto
         if (scrub.n >= 2 && (showMap || cursor >= 0)) {
             ScrubPanel(
@@ -336,9 +389,36 @@ fun DetailScreen(
                     if (!playing && cursorF >= scrub.n - 1) cursorF = 0f
                     playing = !playing
                 },
-                onMul = { playMul = when (playMul) { 1 -> 2; 2 -> 4; 4 -> 8; else -> 1 } }
+                onMul = { playMul = when {
+                    playMul < 0.4f -> 0.5f
+                    playMul < 0.9f -> 1f
+                    playMul < 1.5f -> 2f
+                    playMul < 3f -> 4f
+                    playMul < 6f -> 8f
+                    else -> 0.3f
+                } }
             )
         }
+    }
+
+    pending?.let { r ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Salvare la modifica?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Risultato:\n" + r.description)
+                    TextButton(onClick = { applyEdit(r, overwrite = true) }) {
+                        Text(if (r.parts.size > 1) "Sostituisci l'originale (parte 1) e crea le altre" else "Sovrascrivi l'originale")
+                    }
+                    TextButton(onClick = { applyEdit(r, overwrite = false) }) {
+                        Text(if (r.parts.size > 1) "Salva come nuove tracce (originale intatto)" else "Salva come nuova traccia (originale intatto)")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Annulla") } }
+        )
     }
 
     if (saveDialog) {
