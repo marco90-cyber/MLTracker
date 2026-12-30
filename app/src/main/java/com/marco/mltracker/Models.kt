@@ -26,8 +26,32 @@ data class TrackInfo(
     val startedAt: Long,
     val distanceM: Double,
     val durationMs: Long,
-    val points: Int
+    val points: Int,
+    val movingMs: Long = 0,
+    val ascent: Double = 0.0,
+    val maxSpeed: Double = 0.0,
+    val maxAlt: Double = Double.NaN,
+    /** Falso per i file importati senza orario: non si sa in che giorno sono stati fatti. */
+    val hasTime: Boolean = true,
+    /** Tempo del chilometro (o miglio) intero più veloce, 0 se non c'è. */
+    val bestKmMs: Long = 0,
+    val bestMiMs: Long = 0,
+    /** Sagoma per la miniatura, vedi [Stats.shape]. */
+    val shape: List<Float> = emptyList()
 )
+
+/** Un chilometro (o miglio) della traccia; [full] è falso per l'ultimo pezzo più corto. */
+data class Split(
+    val index: Int,
+    val distM: Double,
+    val ms: Long,
+    val ascent: Double,
+    val descent: Double,
+    val full: Boolean
+) {
+    /** Velocità media in m/s, 0 se non c'è l'orario. */
+    val speed: Double get() = if (ms > 0) distM / (ms / 1000.0) else 0.0
+}
 
 /** Traccia completa (punti + punti di interesse). */
 data class Track(

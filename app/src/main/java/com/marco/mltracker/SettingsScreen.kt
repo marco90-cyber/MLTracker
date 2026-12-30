@@ -366,12 +366,13 @@ private fun InterfaceTab(prefs: AppPrefs) {
             prefs.offRouteM.toFloat(), 20f..200f, steps = 8
         ) { prefs.updateOffRouteM(((it / 10f).toInt() * 10)) }
     }
+    Note("Mentre registri l'avviso arriva anche a schermo spento, con vibrazione e notifica.")
     Spacer(Modifier.height(16.dp))
 
     MLGroup("Controlli sulla mappa") {
         MLSwitchRow("Zoom + e −", null, prefs.showZoom) { prefs.updateShowZoom(it) }
         MLSwitchRow("Tasto «La mia posizione»", null, prefs.showLocate) { prefs.updateShowLocate(it) }
-        MLSwitchRow("Pannello in basso", "Velocità, quota e coordinate", prefs.showPanel) { prefs.updateShowPanel(it) }
+        MLSwitchRow("Pannello in basso", "Velocità, distanza, tempo e altri dati", prefs.showPanel) { prefs.updateShowPanel(it) }
         MLSwitchRow(
             "Nascondi i controlli",
             "Spariscono dopo 5 secondi e tornano quando sposti la mappa",

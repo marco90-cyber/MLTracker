@@ -7,31 +7,51 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.marco.mltheme.MLSettingsScaffold
+import androidx.compose.ui.unit.sp
+import com.marco.mltheme.MLSearchField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,13 +75,52 @@ suspend fun importUri(ctx: Context, store: TrackStore, uri: Uri): Long? = withCo
     }
 }
 
+/** Ricerca, ordine e posizione dell'elenco: restano quando si apre una traccia e si torna indietro. */
+class TracksUi {
+    var query by mutableStateOf("")
+    var sort by mutableStateOf("date")
+    val list = LazyListState()
+}
+
+private val SORTS = listOf(
+    "date" to "Più recenti",
+    "distance" to "Più lunghe",
+    "time" to "Più tempo",
+    "name" to "Nome"
+)
+
+private fun sorted(all: List<TrackInfo>, query: String, sort: String): List<TrackInfo> {
+    val q = query.trim()
+    val f = if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) || Format.date(it.startedAt).contains(q, ignoreCase = true) }
+    return when (sort) {
+        "distance" -> f.sortedByDescending { it.distanceM }
+        "time" -> f.sortedByDescending { it.durationMs }
+        "name" -> f.sortedBy { it.name.lowercase() }
+        else -> f
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TracksScreen(prefs: AppPrefs, store: TrackStore, listVersion: Int, onBack: () -> Unit, onChanged: () -> Unit, onOpen: (Long) -> Unit) {
+fun TracksScreen(
+    prefs: AppPrefs,
+    store: TrackStore,
+    ui: TracksUi,
+    listVersion: Int,
+    onBack: () -> Unit,
+    onChanged: () -> Unit,
+    onSummary: () -> Unit,
+    onOpen: (Long) -> Unit
+) {
     val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val tracks by produceState(emptyList<TrackInfo>(), listVersion) {
+    val tracks by produceState<List<TrackInfo>?>(null, listVersion) {
         value = withContext(Dispatchers.IO) { store.list() }
     }
+    val rec by RecState.state.collectAsState()
+    val recId = if (rec.status == RecStatus.IDLE) 0L else rec.trackId
+    var sortOpen by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -76,49 +135,105 @@ fun TracksScreen(prefs: AppPrefs, store: TrackStore, listVersion: Int, onBack: (
         }
     }
 
-    MLSettingsScaffold(
-        title = "Tracce",
-        onBack = onBack,
-        actions = {
-            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                Icon(Icons.Filled.Add, contentDescription = "Importa GPX, KML o KMZ")
-            }
-        }
-    ) {
-        if (tracks.isEmpty()) {
-            Text(
-                "Nessuna traccia. Registra un percorso, oppure importa un file GPX, KML o KMZ con il tasto +.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp)
-            )
-        }
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (t in tracks) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth().clickable { onOpen(t.id) }
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            Format.date(t.startedAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text(Format.distance(t.distanceM, prefs.units), style = MaterialTheme.typography.bodyMedium)
-                            if (t.durationMs > 0) Text(Format.duration(t.durationMs), style = MaterialTheme.typography.bodyMedium)
-                            Text("${t.points} punti", style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        containerColor = cs.surface,
+        modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("Tracce", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro") }
+                },
+                actions = {
+                    IconButton(onClick = onSummary, modifier = Modifier.semantics { contentDescription = "Riepilogo e record" }) {
+                        GlyphIcon(Glyph.STATS)
+                    }
+                    Box {
+                        IconButton(onClick = { sortOpen = true }, modifier = Modifier.semantics { contentDescription = "Ordina" }) {
+                            GlyphIcon(Glyph.SORT)
+                        }
+                        DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                            for ((key, label) in SORTS) DropdownMenuItem(
+                                text = { Text(if (ui.sort == key) "✓ $label" else label) },
+                                onClick = { ui.sort = key; sortOpen = false; scope.launch { ui.list.scrollToItem(0) } }
+                            )
                         }
                     }
+                    IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                        Icon(Icons.Filled.Add, contentDescription = "Importa GPX, KML o KMZ")
+                    }
+                },
+                scrollBehavior = bar,
+                colors = TopAppBarDefaults.largeTopAppBarColors(containerColor = cs.surface, scrolledContainerColor = cs.surface)
+            )
+        }
+    ) { pad ->
+        val all = tracks
+        if (all == null || all.isEmpty()) {
+            Text(
+                if (all == null) "Carico…"
+                else "Nessuna traccia. Registra un percorso, oppure importa un file GPX, KML o KMZ con il tasto +.",
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(pad).padding(24.dp)
+            )
+            return@Scaffold
+        }
+        val shown = remember(all, ui.query, ui.sort) { sorted(all, ui.query, ui.sort) }
+        // in ordine di data le tracce si dividono per mese
+        val groups = remember(shown, ui.sort) {
+            if (ui.sort == "date") shown.groupBy { Periods.monthTitle(Periods.dateOf(it.startedAt)) }.toList()
+            else listOf("" to shown)
+        }
+        LazyColumn(
+            state = ui.list,
+            modifier = Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "search") { MLSearchField(ui.query, { ui.query = it }, placeholder = "Cerca per nome o data") }
+            if (shown.isEmpty()) item(key = "none") {
+                Text("Nessuna traccia con «${ui.query.trim()}».", color = cs.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+            }
+            for ((title, list) in groups) {
+                if (title.isNotEmpty()) item(key = "m$title") {
+                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.Bottom) {
+                        SectionTitle(title, Modifier.weight(1f))
+                        Text(Format.distance(list.sumOf { it.distanceM }, prefs.units), color = cs.onSurfaceVariant)
+                    }
                 }
+                items(list, key = { it.id }) { t -> TrackCard(t, prefs.units, t.id == recId) { onOpen(t.id) } }
             }
         }
-        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun TrackCard(t: TrackInfo, units: String, recording: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(26.dp),
+        color = cs.surfaceContainer,
+        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TrackThumb(t.shape)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(t.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (recording) "In registrazione" else if (t.hasTime) Format.date(t.startedAt) else "Senza orario",
+                    fontSize = 13.sp, maxLines = 1,
+                    color = if (recording) cs.error else cs.onSurfaceVariant
+                )
+                Text(Format.distance(t.distanceM, units), fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
+                val extra = buildList {
+                    if (t.durationMs > 0) add(Format.duration(t.durationMs))
+                    if (t.ascent >= 1) add("↑ " + Format.length(t.ascent, units))
+                }
+                if (extra.isNotEmpty()) Text(extra.joinToString("  ·  "), fontSize = 14.sp, color = cs.onSurfaceVariant, maxLines = 1)
+            }
+        }
     }
 }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -13,6 +14,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,9 +95,12 @@ fun ScrubPanel(
     val sp = scrub.speedMs[i]
     val gr = scrub.gradePct[i]
     Surface(color = cs.surfaceContainer, tonalElevation = 2.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onPlay) { Text(if (playing) "⏸" else "▶", fontSize = 20.sp) }
+                androidx.compose.material3.IconButton(
+                    onClick = onPlay,
+                    modifier = Modifier.semantics { contentDescription = if (playing) "Pausa" else "Riproduci" }
+                ) { GlyphIcon(if (playing) Glyph.PAUSE else Glyph.PLAY, tint = cs.primary, size = 28.dp) }
                 Slider(
                     value = position.coerceIn(0f, (scrub.n - 1).toFloat()),
                     onValueChange = onSeek,

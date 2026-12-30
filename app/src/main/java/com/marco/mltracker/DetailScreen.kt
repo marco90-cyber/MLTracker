@@ -3,26 +3,23 @@ package com.marco.mltracker
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
@@ -35,13 +32,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Done
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -68,53 +61,47 @@ import com.marco.mltheme.MLSettingsScaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Un numero grande con la sua unità piccola e l'etichetta sotto. */
-@Composable
-private fun BigStat(label: String, text: String, small: Boolean, modifier: Modifier) {
-    val value = text.substringBeforeLast(' ', text)
-    val unit = if (text.contains(' ')) text.substringAfterLast(' ') else ""
-    Column(modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, fontSize = if (small) 32.sp else 44.sp, fontWeight = FontWeight.Normal)
-            if (unit.isNotEmpty()) {
-                Spacer(Modifier.width(4.dp))
-                Text(unit, fontSize = 18.sp, modifier = Modifier.padding(bottom = if (small) 5.dp else 8.dp))
-            }
-        }
-        Text(label.uppercase(), fontSize = 11.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
+/** Asse orizzontale del grafico: distanza, tempo senza pause o orario. */
+private val AXES = listOf("distance" to "Distanza", "stopwatch" to "Durata", "clock" to "Con pause")
 
+/** Tabella dei tempi per chilometro (o miglio), con una barra proporzionale alla velocità. */
 @Composable
-private fun Pair2(l1: String, v1: String, l2: String, v2: String, small: Boolean = false) {
-    Row(Modifier.fillMaxWidth()) {
-        BigStat(l1, v1, small, Modifier.weight(1f))
-        BigStat(l2, v2, small, Modifier.weight(1f))
-    }
-}
-
-/** Selettore dell'asse orizzontale del grafico: distanza, durata (cronometro) o durata (orologio). */
-@Composable
-private fun AxisSelector(current: String, onChange: (String) -> Unit) {
+private fun SplitTable(splits: List<Split>, units: String) {
     val cs = MaterialTheme.colorScheme
-    Surface(
-        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = cs.surfaceContainerHigh
-    ) {
-        Row(Modifier.padding(4.dp)) {
-            for ((key, label) in listOf("distance" to "DISTANZA", "stopwatch" to "DURATA (S)", "clock" to "DURATA (C)")) {
-                val sel = key == current
-                Surface(
-                    onClick = { onChange(key) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) cs.primary else Color.Transparent,
-                    contentColor = if (sel) cs.onPrimary else cs.onSurface
-                ) {
-                    Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                        Text(label, fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    val unit = if (units == "imperial") "mi" else "km"
+    val per = if (units == "imperial") 1609.344 else 1000.0
+    val hasTime = splits.any { it.ms > 0 }
+    val top = splits.maxOfOrNull { it.speed } ?: 0.0
+    val best = if (splits.count { it.full && it.ms > 0 } > 1) splits.filter { it.full && it.ms > 0 }.minByOrNull { it.ms } else null
+    val head = Modifier.padding(vertical = 4.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.padding(horizontal = 14.dp)) {
+            Text(unit, head.weight(0.7f), fontSize = 13.sp, color = cs.onSurfaceVariant)
+            Text("Passo", head.weight(1f), fontSize = 13.sp, color = cs.onSurfaceVariant)
+            Text("Velocità", head.weight(1.3f), fontSize = 13.sp, color = cs.onSurfaceVariant)
+            Text("Dislivello", head.weight(1.3f), fontSize = 13.sp, color = cs.onSurfaceVariant)
+        }
+        for (sp in splits) {
+            val isBest = sp === best
+            Surface(shape = RoundedCornerShape(16.dp), color = if (isBest) cs.primaryContainer else cs.surfaceContainer,
+                contentColor = if (isBest) cs.onPrimaryContainer else cs.onSurface) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (sp.full) "${sp.index}" else String.format(java.util.Locale.getDefault(), "%.2f", sp.distM / per),
+                            Modifier.weight(0.7f), fontWeight = FontWeight.Bold, maxLines = 1
+                        )
+                        Text(if (sp.ms > 0) Format.duration((sp.ms * per / sp.distM).toLong()) else "–",
+                            Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (sp.ms > 0) Format.kmh(sp.speed, units) else "–", Modifier.weight(1.3f), maxLines = 1)
+                        Text("+" + Format.length(sp.ascent, units).substringBefore(' ') + " / −" + Format.length(sp.descent, units),
+                            Modifier.weight(1.3f), fontSize = 14.sp, maxLines = 1)
                     }
+                    if (hasTime && top > 0) Box(
+                        Modifier.padding(top = 8.dp).fillMaxWidth((sp.speed / top).toFloat().coerceIn(0.02f, 1f)).height(4.dp)
+                            .background(cs.primary, RoundedCornerShape(2.dp))
+                    )
+                    if (isBest) Text("Il più veloce", fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -163,9 +150,19 @@ fun DetailScreen(
     val stats = remember(t) { Stats.compute(t.points) }
     var axisSpeed by remember { mutableStateOf(if (prefs.chartAxis == "time") "stopwatch" else "distance") }
     var axisAlt by remember { mutableStateOf(if (prefs.chartAxis == "time") "stopwatch" else "distance") }
-    val speedSeries = remember(t, axisSpeed) { Stats.series(t.points, speed = true, mode = axisSpeed) }
-    val altSeries = remember(t, axisAlt) { Stats.series(t.points, speed = false, mode = axisAlt) }
     val u = prefs.units
+    val imp = u == "imperial"
+    // i grafici nascono in km, km/h e metri: qui si passa a miglia, mph e piedi se serve
+    fun xMul(axis: String) = if (imp && axis == "distance") 0.621371f else 1f
+    val speedSeries = remember(t, axisSpeed, u) {
+        Stats.series(t.points, speed = true, mode = axisSpeed).map { (x, y) -> x * xMul(axisSpeed) to y * (if (imp) 0.621371f else 1f) }
+    }
+    val altSeries = remember(t, axisAlt, u) {
+        Stats.series(t.points, speed = false, mode = axisAlt).map { (x, y) -> x * xMul(axisAlt) to y * (if (imp) 3.28084f else 1f) }
+    }
+    val splits = remember(t, u) { Stats.splits(t.points, if (imp) 1609.344 else 1000.0) }
+    var page by remember { mutableStateOf("stats") }
+    var poiToDelete by remember { mutableIntStateOf(-1) }
     val cs = MaterialTheme.colorScheme
     var showMap by remember { mutableStateOf(false) }
     var view3d by remember { mutableStateOf(false) }
@@ -184,6 +181,18 @@ fun DetailScreen(
             val next = cursorF.coerceAtLeast(0f) + scrub.n / (40f * 20f) * playMul
             if (next >= scrub.n - 1) { cursorF = (scrub.n - 1).toFloat(); playing = false } else cursorF = next
         }
+    }
+    fun xUnit(axis: String) = if (axis != "distance") "min" else if (imp) "mi" else "km"
+    @Composable
+    fun Chart(speed: Boolean, compact: Boolean) {
+        val axis = if (speed) axisSpeed else axisAlt
+        LineChart(
+            if (speed) "Velocità (${if (imp) "mph" else "km/h"})" else "Altitudine (${if (imp) "ft" else "m"})",
+            if (speed) speedSeries else altSeries, xUnit = xUnit(axis),
+            cursorX = if (cursor >= 0) scrub.xFor(cursor, axis).takeIf { !it.isNaN() }?.let { it * xMul(axis) } else null,
+            onCursorX = { x -> cursorF = scrub.indexForX(x / xMul(axis), axis).toFloat(); playing = false },
+            compact = compact
+        )
     }
     var menuOpen by remember { mutableStateOf(false) }
     var saveDialog by remember { mutableStateOf(false) }
@@ -213,37 +222,36 @@ fun DetailScreen(
         }
         pending = null
         markA = -1; markB = -1; cuts = emptyList(); cursorF = -1f; playing = false
+        page = "stats"
         version++
         onChanged()
         Toast.makeText(ctx, if (r.parts.size > 1) "Create ${r.parts.size} tracce" else "Traccia modificata", Toast.LENGTH_SHORT).show()
     }
 
-    Column(Modifier.fillMaxSize().background(cs.background)) {
+    // "indietro" con la mappa ingrandita torna alla traccia
+    BackHandler(enabled = showMap && !editMode) { showMap = false; view3d = false }
+
+    Column(Modifier.fillMaxSize().background(cs.surface)) {
         // ---------------------------------------------------------------- barra in alto
-        Surface(color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
+        Surface(color = cs.surface, contentColor = cs.onSurface) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro", tint = cs.onPrimaryContainer)
+                IconButton(onClick = { if (showMap && !editMode) { showMap = false; view3d = false } else onBack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
                 }
-                OutlinedButton(
-                    onClick = { showMap = !showMap },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onPrimaryContainer),
-                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f)),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    modifier = Modifier.height(40.dp)
-                ) {
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text(t.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (showMap) "STATISTICHE" else "MAPPA",
-                        fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                        (t.points.firstOrNull()?.t?.takeIf { it > 0 }?.let { Format.date(it) + " · " } ?: "") + "${t.points.size} punti",
+                        fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1
                     )
                 }
-                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { shareDialog = true }) { Icon(Icons.Filled.Share, contentDescription = "Condividi") }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer)
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onSurface)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text(if (view3d) "Vista 2D" else "Vista 3D") },
@@ -261,106 +269,129 @@ fun DetailScreen(
                                 Toast.makeText(ctx, "Ferma prima la registrazione", Toast.LENGTH_SHORT).show()
                             } else { editMode = true; showMap = true; view3d = false; playing = false }
                         })
+                        DropdownMenuItem(text = { Text("Salva come file") }, onClick = { menuOpen = false; saveDialog = true })
                         DropdownMenuItem(text = { Text("Rinomina") }, onClick = { menuOpen = false; rename = true })
-                        DropdownMenuItem(text = { Text("Elimina") }, onClick = { menuOpen = false; confirmDelete = true })
+                        DropdownMenuItem(text = { Text("Elimina") }, onClick = {
+                            menuOpen = false
+                            val rec = RecState.state.value
+                            if (rec.status != RecStatus.IDLE && rec.trackId == id)
+                                Toast.makeText(ctx, "Ferma prima la registrazione", Toast.LENGTH_SHORT).show()
+                            else confirmDelete = true
+                        })
                     }
                 }
             }
         }
 
-        if (showMap) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (view3d) Map3DView(Modifier.fillMaxSize(), t, scrub, prefs, cursor) else TrackMap(
-                    modifier = Modifier.fillMaxSize(),
-                    style = prefs.mapStyle,
-                    points = t.points,
-                    pois = t.pois,
-                    version = version,
-                    fitTrack = true,
-                    showEnds = true,
-                    scaleBar = true,
-                    imperial = u == "imperial",
-                    doneIndex = cursor,
-                    cursorLat = if (cursor >= 0) t.points[cursor].lat else Double.NaN,
-                    cursorLon = if (cursor >= 0) t.points[cursor].lon else Double.NaN,
-                    onTrackTap = { cursorF = it.toFloat(); playing = false },
-                    trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+        // ---------------------------------------------------------------- mappa: in alto, oppure ingrandita
+        val mapH = (LocalConfiguration.current.screenHeightDp * 0.34f).dp
+        Box(
+            if (showMap) Modifier.weight(1f).fillMaxWidth()
+            else Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(mapH).clip(RoundedCornerShape(28.dp))
+        ) {
+            if (view3d && showMap) Map3DView(Modifier.fillMaxSize(), t, scrub, prefs, cursor) else TrackMap(
+                modifier = Modifier.fillMaxSize(),
+                style = prefs.mapStyle,
+                points = t.points,
+                pois = t.pois,
+                version = version,
+                fitTrack = true,
+                fitKey = if (showMap) 1 else 0,
+                showEnds = true,
+                scaleBar = true,
+                imperial = imp,
+                doneIndex = cursor,
+                cursorLat = if (cursor >= 0) t.points[cursor].lat else Double.NaN,
+                cursorLon = if (cursor >= 0) t.points[cursor].lon else Double.NaN,
+                onTrackTap = { cursorF = it.toFloat(); playing = false },
+                trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
                 colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
-                    night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
-                )
-            }
-        } else {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                // titolo e azioni
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("Numero di punti: ${t.points.size}", style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant)
+                night = rememberNightMap(prefs), nightMethod = prefs.nightMethod
+            )
+            if (!view3d) MapButton(
+                if (showMap) "Riduci la mappa" else "Ingrandisci la mappa",
+                { showMap = !showMap },
+                Modifier.align(Alignment.TopEnd).padding(10.dp)
+            ) { GlyphIcon(if (showMap) Glyph.COLLAPSE else Glyph.EXPAND, tint = cs.onSurface) }
+        }
+
+        if (!showMap) {
+            Segmented(
+                buildList {
+                    add("stats" to "Dati"); add("charts" to "Grafici")
+                    add("splits" to if (imp) "Miglia" else "Per km")
+                    if (t.pois.isNotEmpty()) add("pois" to "Punti")
+                },
+                page, Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) { page = it }
+            Column(
+                // ogni scheda parte dall'alto
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(androidx.compose.runtime.key(page) { rememberScrollState() })
+                    .padding(horizontal = 12.dp)
+            ) {
+                when (page) {
+                    "charts" -> {
+                        Segmented(AXES, axisSpeed) { axisSpeed = it; axisAlt = it }
+                        Chart(speed = true, compact = false)
+                        Chart(speed = false, compact = false)
                     }
-                    IconButton(onClick = { shareDialog = true }) { Icon(Icons.Filled.Share, contentDescription = "Condividi") }
-                    IconButton(onClick = { saveDialog = true }) { GlyphIcon(Glyph.DOWNLOAD, tint = cs.onSurface) }
-                }
-                HorizontalDivider(color = cs.outlineVariant)
-
-                Pair2("Lunghezza percorso", Format.distance(stats.distanceM, u),
-                    "Velocità max", if (stats.hasTime) Format.speed(stats.maxSpeed, u) else "--- km/h")
-                HorizontalDivider(color = cs.outlineVariant)
-                Pair2("Durata registrazione", if (stats.hasTime) Format.duration(stats.durationMs) else "--",
-                    "Velocità media", if (stats.hasTime) Format.speed(stats.avgSpeed, u) else "--- km/h", small = true)
-                Pair2("Durata in movimento", if (stats.hasTime) Format.duration(stats.movingMs) else "--",
-                    "Velocità med. in movimento", if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "--- km/h", small = true)
-                HorizontalDivider(color = cs.outlineVariant)
-
-                LineChart("Grafico velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min",
-                    cursorX = if (cursor >= 0) scrub.xFor(cursor, axisSpeed).takeIf { !it.isNaN() } else null,
-                    onCursorX = { x -> cursorF = scrub.indexForX(x, axisSpeed).toFloat(); playing = false })
-                AxisSelector(axisSpeed) { axisSpeed = it }
-                HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
-
-                val vertSpeed = if (stats.hasAlt && stats.durationMs > 0)
-                    String.format(java.util.Locale.getDefault(), "%.2f m/s", stats.ascent / (stats.durationMs / 1000.0)) else "--- m/s"
-                Pair2("Differenza di altitudine", if (stats.hasAlt) Format.altitude(stats.altDiff, u) else "--- m",
-                    "Salita verticale", if (stats.hasAlt) Format.altitude(stats.ascent, u) else "--- m", small = true)
-                Pair2("Max altitudine", if (stats.hasAlt) Format.altitude(stats.maxAlt, u) else "--- m",
-                    "Distanza verticale", if (stats.hasAlt) Format.altitude(stats.ascent + stats.descent, u) else "--- m", small = true)
-                Pair2("Min altitudine", if (stats.hasAlt) Format.altitude(stats.minAlt, u) else "--- m",
-                    "Velocità verticale", vertSpeed, small = true)
-                HorizontalDivider(color = cs.outlineVariant)
-
-                LineChart("Grafico altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min",
-                    cursorX = if (cursor >= 0) scrub.xFor(cursor, axisAlt).takeIf { !it.isNaN() } else null,
-                    onCursorX = { x -> cursorF = scrub.indexForX(x, axisAlt).toFloat(); playing = false })
-                AxisSelector(axisAlt) { axisAlt = it }
-                HorizontalDivider(Modifier.padding(top = 12.dp), color = cs.outlineVariant)
-
-                if (t.pois.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    MLGroup("Punti di interesse") {
+                    "splits" -> if (splits.isEmpty()) Text("La traccia è troppo corta.", Modifier.padding(12.dp), color = cs.onSurfaceVariant)
+                    else SplitTable(splits, u)
+                    "pois" -> MLGroup("Punti di interesse") {
                         t.pois.forEachIndexed { i, p ->
                             MLNavRow(
                                 title = p.name.ifBlank { "Punto" },
                                 subtitle = Format.coords(p.lat, p.lon),
                                 icon = Icons.Filled.Place,
-                                trailing = null
-                            ) {
-                                store.removePoi(id, i)
-                                version++
-                                Toast.makeText(ctx, "Punto eliminato", Toast.LENGTH_SHORT).show()
-                            }
+                                trailing = {
+                                    IconButton(onClick = { poiToDelete = i }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Elimina il punto")
+                                    }
+                                }
+                            ) { poiToDelete = i }
                         }
                     }
-                    Text(
-                        "Tocca un punto per eliminarlo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp)
-                    )
+                    else -> {
+                        fun time(v: String) = if (stats.hasTime) v else "–"
+                        fun alt(v: String) = if (stats.hasAlt) v else "–"
+                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text("Distanza", fontSize = 14.sp)
+                                Text(Format.distance(stats.distanceM, u), fontSize = 44.sp, lineHeight = 50.sp,
+                                    fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        StatGrid(
+                            listOf(
+                                "Durata" to time(Format.duration(stats.durationMs)),
+                                "In movimento" to time(Format.duration(stats.movingMs)),
+                                "Velocità media" to time(Format.speed(stats.avgSpeed, u)),
+                                "Media in movimento" to time(Format.speed(stats.avgMovingSpeed, u)),
+                                "Velocità massima" to time(Format.speed(stats.maxSpeed, u)),
+                                "Velocità verticale" to if (stats.hasAlt && stats.durationMs > 0) String.format(
+                                    java.util.Locale.getDefault(), if (imp) "%.2f ft/s" else "%.2f m/s",
+                                    stats.ascent / (stats.durationMs / 1000.0) * (if (imp) 3.28084 else 1.0)
+                                ) else "–"
+                            )
+                        )
+                        SectionTitle("Altitudine", Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp))
+                        StatGrid(
+                            listOf(
+                                "Salita" to alt(Format.length(stats.ascent, u)),
+                                "Discesa" to alt(Format.length(stats.descent, u)),
+                                "Quota massima" to alt(Format.altitude(stats.maxAlt, u)),
+                                "Quota minima" to alt(Format.altitude(stats.minAlt, u)),
+                                "Differenza di quota" to alt(Format.altitude(stats.altDiff, u)),
+                                "Salita più discesa" to alt(Format.length(stats.ascent + stats.descent, u)),
+                                "Pendenza massima" to alt(Format.grade(stats.gradeMax)),
+                                "Pendenza minima" to alt(Format.grade(stats.gradeMin))
+                            )
+                        )
+                    }
                 }
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(24.dp).navigationBarsPadding())
             }
         }
 
@@ -384,32 +415,14 @@ fun DetailScreen(
         if (showMap && !editMode && scrub.n >= 2) {
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((key, label) in listOf("alt" to "ALTITUDINE", "speed" to "VELOCITÀ")) {
-                            val sel = key == mapChart
-                            Surface(
-                                onClick = { mapChart = key },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (sel) cs.primary else cs.surfaceContainerHigh,
-                                contentColor = if (sel) cs.onPrimary else cs.onSurface
-                            ) {
-                                Text(label, fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                            }
-                        }
-                    }
-                    if (mapChart == "alt") LineChart("Altitudine", altSeries, xUnit = if (axisAlt == "distance") "km" else "min",
-                        cursorX = if (cursor >= 0) scrub.xFor(cursor, axisAlt).takeIf { !it.isNaN() } else null,
-                        onCursorX = { x -> cursorF = scrub.indexForX(x, axisAlt).toFloat(); playing = false }, compact = true)
-                    else LineChart("Velocità", speedSeries, xUnit = if (axisSpeed == "distance") "km" else "min",
-                        cursorX = if (cursor >= 0) scrub.xFor(cursor, axisSpeed).takeIf { !it.isNaN() } else null,
-                        onCursorX = { x -> cursorF = scrub.indexForX(x, axisSpeed).toFloat(); playing = false }, compact = true)
+                    Segmented(listOf("alt" to "Altitudine", "speed" to "Velocità"), mapChart, Modifier.padding(horizontal = 12.dp)) { mapChart = it }
+                    Chart(speed = mapChart == "speed", compact = true)
                 }
             }
         }
 
-        // slider della traccia: sempre sulla mappa, nelle statistiche solo dopo aver scelto un punto
-        if (scrub.n >= 2 && (showMap || cursor >= 0)) {
+        // slider della traccia: sempre con la mappa ingrandita, nei grafici solo dopo aver scelto un punto
+        if (scrub.n >= 2 && (showMap || page == "charts" && cursor >= 0)) {
             ScrubPanel(
                 scrub = scrub, index = cursor, position = cursorF, units = u,
                 playing = playing, mul = playMul,
@@ -481,6 +494,23 @@ fun DetailScreen(
                 }) { Text("Salva") }
             },
             dismissButton = { TextButton(onClick = { rename = false }) { Text("Annulla") } }
+        )
+    }
+
+    if (poiToDelete in t.pois.indices) {
+        AlertDialog(
+            onDismissRequest = { poiToDelete = -1 },
+            title = { Text("Eliminare il punto?") },
+            text = { Text("«${t.pois[poiToDelete].name.ifBlank { "Punto" }}» verrà tolto dalla traccia.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (t.pois.size == 1) page = "stats"
+                    store.removePoi(id, poiToDelete)
+                    poiToDelete = -1
+                    version++
+                }) { Text("Elimina") }
+            },
+            dismissButton = { TextButton(onClick = { poiToDelete = -1 }) { Text("Annulla") } }
         )
     }
 

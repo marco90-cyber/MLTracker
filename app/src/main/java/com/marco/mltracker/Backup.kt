@@ -54,7 +54,8 @@ object Backup {
 
     fun deleteAll(ctx: Context) {
         val store = TrackStore.get(ctx)
-        for (t in store.list()) store.delete(t.id)
+        val recording = RecState.state.value.trackId // quella in corso non si tocca
+        for (t in store.list()) if (t.id != recording) store.delete(t.id)
     }
 
     fun tracksBytes(ctx: Context): Long = sizeOf(tracksDir(ctx))

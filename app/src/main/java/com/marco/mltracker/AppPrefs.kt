@@ -162,9 +162,9 @@ class AppPrefs private constructor(ctx: Context) {
         private set
     var panelBearing by mutableStateOf(sp.getBoolean("panelBearing", true))
         private set
-    var panelDistance by mutableStateOf(sp.getBoolean("panelDistance", false))
+    var panelDistance by mutableStateOf(sp.getBoolean("panelDistance", true))
         private set
-    var panelTime by mutableStateOf(sp.getBoolean("panelTime", false))
+    var panelTime by mutableStateOf(sp.getBoolean("panelTime", true))
         private set
     var panelAvg by mutableStateOf(sp.getBoolean("panelAvg", false))
         private set

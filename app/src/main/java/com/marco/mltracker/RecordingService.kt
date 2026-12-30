@@ -47,6 +47,14 @@ class RecordingService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var bt: BluetoothGnss? = null
+    private var sessionSavedAt = 0L
+    private var wakeAt = 0L
+
+    // traccia salvata da seguire: l'avviso arriva da qui, così funziona anche a schermo spento
+    private var guideId = 0L
+    private var guide: FollowGuide? = null
+    private var offRoute = false
+    private var offAlertAt = 0L
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -72,17 +80,98 @@ class RecordingService : Service() {
         val kmCh = NotificationChannel(CHANNEL_KM, "Avvisi chilometri", NotificationManager.IMPORTANCE_DEFAULT)
         kmCh.description = "Un avviso a ogni chilometro (o miglio) percorso"
         nm.createNotificationChannel(kmCh)
+        val offCh = NotificationChannel(CHANNEL_OFF, "Fuori percorso", NotificationManager.IMPORTANCE_HIGH)
+        offCh.description = "Avvisa quando ti allontani dalla traccia che stai seguendo"
+        offCh.enableVibration(false) // vibra il servizio, così funziona anche con le notifiche spente
+        nm.createNotificationChannel(offCh)
+        val stopCh = NotificationChannel(CHANNEL_STOPPED, "Registrazione interrotta", NotificationManager.IMPORTANCE_HIGH)
+        stopCh.description = "Avvisa se Android ha chiuso l'app durante una registrazione"
+        nm.createNotificationChannel(stopCh)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        // l'app era stata chiusa: prima si ritrova la registrazione, poi si esegue il comando
+        if (action != ACTION_START && RecState.state.value.status == RecStatus.IDLE && !recover()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (action) {
             ACTION_START -> start()
             ACTION_PAUSE -> pause()
             ACTION_RESUME -> resume()
             ACTION_STOP -> stop()
-            else -> if (RecState.state.value.status == RecStatus.IDLE) stopSelf()
+            else -> goForeground()
         }
-        return START_NOT_STICKY
+        // STICKY: se Android chiude il servizio mentre registra, prova a farlo ripartire
+        return if (RecState.state.value.status == RecStatus.IDLE) START_NOT_STICKY else START_STICKY
+    }
+
+    /** Riprende la registrazione interrotta dalla chiusura dell'app. Falso se non c'è o se Android non lo permette. */
+    private fun recover(): Boolean {
+        val ses = RecSession.load(this) ?: return false
+        if (!store.exists(ses.trackId)) { RecSession.clear(this); return false }
+        val pts = store.points(ses.trackId)
+        val paused = ses.paused || ses.stale
+        RecState.reset(ses.trackId, pts)
+        val st = RecState.stats()
+        seg = (pts.maxOfOrNull { it.seg } ?: -1) + 1 // tratto nuovo: niente riga dritta sul buco
+        distance = st.distanceM
+        last = null
+        lastKeptT = 0L
+        stillSince = 0L
+        autoPaused = false
+        stopMarked = false
+        nextKm = (distance / kmUnit()).toInt() + 1
+        RecState.set {
+            RecSnapshot(
+                status = if (paused) RecStatus.PAUSED else RecStatus.RECORDING,
+                trackId = ses.trackId, accumMs = ses.accumMs,
+                resumedAt = if (paused) 0L else SystemClock.elapsedRealtime(),
+                version = it.version + 1, pointsVersion = it.pointsVersion + 1,
+                lastLat = pts.lastOrNull()?.lat ?: Double.NaN, lastLon = pts.lastOrNull()?.lon ?: Double.NaN
+            )
+        }
+        try {
+            goForeground()
+        } catch (_: Exception) {
+            // Android non lascia ripartire il GPS senza aprire l'app: lo chiediamo con una notifica
+            RecState.clearPoints()
+            RecState.set { RecSnapshot(version = it.version + 1) }
+            notifyInterrupted()
+            return false
+        }
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_STOPPED)
+        if (prefs.kmAlerts && prefs.voiceAlerts) initTts()
+        acquireWake()
+        if (!paused) listen()
+        return true
+    }
+
+    private fun kmUnit() = if (prefs.units == "imperial") 1609.344 else 1000.0
+
+    private fun saveSession() {
+        val s = RecState.state.value
+        if (s.status == RecStatus.IDLE) return
+        sessionSavedAt = SystemClock.elapsedRealtime()
+        RecSession.save(this, s)
+        if (sessionSavedAt - wakeAt > 60 * 60 * 1000L) acquireWake() // il blocco dura 12 ore: lo rinnoviamo
+    }
+
+    private fun notifyInterrupted() {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, CHANNEL_STOPPED)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setContentTitle("Registrazione interrotta")
+            .setContentText("Android ha chiuso l'app. Tocca per continuare la stessa traccia.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_STOPPED, n)
     }
 
     // ------------------------------------------------------------ comandi
@@ -103,10 +192,13 @@ class RecordingService : Service() {
         RecState.set {
             RecSnapshot(
                 status = RecStatus.RECORDING, trackId = id, accumMs = 0,
-                resumedAt = SystemClock.elapsedRealtime(), version = it.version + 1
+                resumedAt = SystemClock.elapsedRealtime(), version = it.version + 1,
+                pointsVersion = it.pointsVersion + 1
             )
         }
+        offRoute = false
         goForeground()
+        saveSession()
         acquireWake()
         listen()
     }
@@ -117,6 +209,7 @@ class RecordingService : Service() {
         val acc = s.elapsedMs()
         unlisten()
         RecState.set { it.copy(status = RecStatus.PAUSED, accumMs = acc, resumedAt = 0, version = it.version + 1) }
+        saveSession()
         updateNotification()
     }
 
@@ -130,6 +223,7 @@ class RecordingService : Service() {
         RecState.set {
             it.copy(status = RecStatus.RECORDING, resumedAt = SystemClock.elapsedRealtime(), version = it.version + 1)
         }
+        saveSession()
         listen()
         updateNotification()
     }
@@ -139,6 +233,8 @@ class RecordingService : Service() {
         unlisten()
         releaseWake()
         store.closeWriter()
+        RecSession.clear(this)
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_OFF)
         if (id != 0L && store.points(id).isEmpty()) store.delete(id) // niente punti = niente traccia
         else if (id != 0L && prefs.autoExport) autoExport(id)
         RecState.clearPoints()
@@ -227,6 +323,8 @@ class RecordingService : Service() {
             speed = if (loc.hasSpeed()) loc.speed else -1f, acc = acc, seg = seg
         )
         val now = SystemClock.elapsedRealtime()
+        if (now - sessionSavedAt > 5000) saveSession()
+        checkRoute(p, now)
         val prev = last
         val moving = when {
             p.speed >= 0 -> p.speed >= 0.6f
@@ -306,7 +404,7 @@ class RecordingService : Service() {
 
     private fun checkKm() {
         if (!prefs.kmAlerts) return
-        val unit = if (prefs.units == "imperial") 1609.344 else 1000.0
+        val unit = kmUnit()
         while (distance >= nextKm * unit) {
             val label = if (prefs.units == "imperial") "miglia" else "chilometri"
             val short = if (prefs.units == "imperial") "mi" else "km"
@@ -322,6 +420,54 @@ class RecordingService : Service() {
                 tts?.speak("$nextKm $label percorsi. Tempo $time", TextToSpeech.QUEUE_ADD, null, "km$nextKm")
             }
             nextKm++
+        }
+    }
+
+    // ------------------------------------------------------------ segui una traccia
+
+    /** Avvisa quando mi allontano dalla traccia che sto seguendo (e di nuovo ogni 3 minuti se non rientro). */
+    private fun checkRoute(p: TrackPoint, now: Long) {
+        val id = prefs.followId
+        if (id != guideId) {
+            guideId = id
+            guide = null
+            offRoute = false
+            if (id != 0L) Thread {
+                val pts = store.points(id)
+                Handler(Looper.getMainLooper()).post {
+                    if (guideId == id && pts.size >= 2) guide = FollowGuide(pts)
+                }
+            }.start()
+        }
+        val fix = guide?.locate(p.lat, p.lon)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (fix == null) {
+            if (offRoute) { offRoute = false; nm.cancel(NOTIF_OFF) }
+            return
+        }
+        val limit = prefs.offRouteM.toDouble()
+        if (offRoute && fix.offM < limit * 0.7) {
+            offRoute = false
+            nm.cancel(NOTIF_OFF)
+        } else if (fix.offM > limit && fix.remainingM > 30.0 && (!offRoute || now - offAlertAt > 180_000L)) {
+            offRoute = true
+            offAlertAt = now
+            vibrateAlert(this)
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            nm.notify(
+                NOTIF_OFF,
+                NotificationCompat.Builder(this, CHANNEL_OFF)
+                    .setSmallIcon(R.drawable.ic_notif)
+                    .setContentTitle("Sei fuori percorso")
+                    .setContentText("Distanza dalla traccia: " + Format.length(fix.offM, prefs.units))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .build()
+            )
         }
     }
 
@@ -402,6 +548,7 @@ class RecordingService : Service() {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MLTracker:rec").also { it.setReferenceCounted(false) }
         }
+        wakeAt = SystemClock.elapsedRealtime()
         wake?.acquire(12 * 60 * 60 * 1000L)
     }
 
@@ -414,14 +561,33 @@ class RecordingService : Service() {
         const val ACTION_PAUSE = "com.marco.mltracker.PAUSE"
         const val ACTION_RESUME = "com.marco.mltracker.RESUME"
         const val ACTION_STOP = "com.marco.mltracker.STOP"
+        /** Riprende una registrazione interrotta dalla chiusura dell'app. */
+        const val ACTION_RECOVER = "com.marco.mltracker.RECOVER"
         private const val CHANNEL = "rec"
+        private const val CHANNEL_OFF = "offroute"
+        private const val CHANNEL_STOPPED = "stopped"
         private const val CHANNEL_KM = "km"
         private const val NOTIF_ID = 1
         private const val NOTIF_KM = 2
+        private const val NOTIF_OFF = 3
+        private const val NOTIF_STOPPED = 4
 
         fun send(ctx: Context, action: String) {
             val i = Intent(ctx, RecordingService::class.java).setAction(action)
-            if (action == ACTION_START) ContextCompat.startForegroundService(ctx, i) else ctx.startService(i)
+            if (action == ACTION_START || action == ACTION_RECOVER) ContextCompat.startForegroundService(ctx, i) else ctx.startService(i)
         }
     }
+}
+
+/** Due vibrazioni lunghe: avviso "fuori percorso". */
+fun vibrateAlert(ctx: Context) {
+    try {
+        @Suppress("DEPRECATION")
+        val vib = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
+        val attrs = android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+            .build()
+        @Suppress("DEPRECATION")
+        vib.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400), -1), attrs)
+    } catch (_: Exception) {}
 }

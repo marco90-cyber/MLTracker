@@ -45,6 +45,11 @@ object Format {
 
     fun speed(ms: Double, units: String) = speedValue(ms, units) + " " + speedUnit(units)
 
+    /** Sempre km/h (o mph), anche quando altrove si mostra il passo. */
+    fun kmh(ms: Double, units: String): String =
+        String.format(Locale.getDefault(), "%.1f ", if (units == "imperial") ms * 3.6 * KM_MI else ms * 3.6) +
+            (if (units == "imperial") "mph" else "km/h")
+
     fun altitude(m: Double, units: String): String =
         if (m.isNaN()) "–"
         else if (units == "imperial") String.format(Locale.getDefault(), "%.0f ft", m * M_FT)

@@ -17,6 +17,8 @@ import java.util.Date
 class TrackStore private constructor(private val ctx: Context) {
 
     private val dir = File(ctx.filesDir, "tracks").also { it.mkdirs() }
+    /** Numeri già calcolati di ogni traccia, per non rileggere tutti i punti a ogni apertura dell'elenco. */
+    private val sumDir = File(ctx.cacheDir, "summaries").also { it.mkdirs() }
     private var writer: BufferedWriter? = null
     private var writerId = -1L
 
@@ -65,6 +67,8 @@ class TrackStore private constructor(private val ctx: Context) {
         w.newLine()
         w.flush()
     }
+
+    fun exists(id: Long) = csv(id).exists()
 
     @Synchronized
     fun closeWriter() {
@@ -178,26 +182,63 @@ class TrackStore private constructor(private val ctx: Context) {
         if (writerId == id) closeWriter()
         csv(id).delete()
         meta(id).delete()
+        File(sumDir, "$id.txt").delete()
     }
 
-    /** Elenco di tutte le tracce, dalla più recente. */
-    @Synchronized
+    /** Elenco di tutte le tracce, dalla più recente. Lento solo la prima volta: poi usa i numeri salvati. */
     fun list(): List<TrackInfo> {
         val ids = dir.listFiles { f -> f.extension == "csv" }
-            ?.mapNotNull { it.nameWithoutExtension.toLongOrNull() }
-            ?.sortedDescending() ?: emptyList()
-        return ids.map { id ->
-            val pts = points(id)
-            val st = Stats.compute(pts)
-            TrackInfo(
-                id = id,
-                name = name(id),
-                startedAt = pts.firstOrNull()?.t?.takeIf { it > 0 } ?: id,
-                distanceM = st.distanceM,
-                durationMs = st.durationMs,
-                points = pts.size
+            ?.mapNotNull { it.nameWithoutExtension.toLongOrNull() } ?: emptyList()
+        return ids.map { info(it) }.sortedByDescending { it.startedAt }
+    }
+
+    private fun info(id: Long): TrackInfo {
+        val f = csv(id)
+        // se il file cambia (registrazione, editor, ripristino) i numeri si rifanno
+        val stamp = "2|${f.length()}|${f.lastModified()}"
+        val cache = File(sumDir, "$id.txt")
+        readInfo(id, cache, stamp)?.let { return it }
+        val pts = points(id)
+        val st = Stats.compute(pts)
+        val i = TrackInfo(
+            id = id,
+            name = name(id),
+            startedAt = pts.firstOrNull()?.t?.takeIf { it > 0 } ?: id,
+            distanceM = st.distanceM,
+            durationMs = st.durationMs,
+            points = pts.size,
+            movingMs = st.movingMs,
+            ascent = st.ascent,
+            maxSpeed = st.maxSpeed,
+            maxAlt = st.maxAlt,
+            hasTime = st.hasTime,
+            bestKmMs = Stats.bestSplitMs(pts, 1000.0),
+            bestMiMs = Stats.bestSplitMs(pts, 1609.344),
+            shape = Stats.shape(pts).toList()
+        )
+        try {
+            cache.writeText(
+                listOf(
+                    stamp, i.startedAt, i.distanceM, i.durationMs, i.points, i.movingMs, i.ascent, i.maxSpeed,
+                    i.maxAlt, i.hasTime, i.bestKmMs, i.bestMiMs, i.shape.joinToString(" ")
+                ).joinToString("\n")
             )
-        }
+        } catch (_: Exception) {}
+        return i
+    }
+
+    private fun readInfo(id: Long, cache: File, stamp: String): TrackInfo? = try {
+        val l = if (cache.exists()) cache.readText().split("\n") else emptyList()
+        if (l.size != 13 || l[0] != stamp) null
+        else TrackInfo(
+            id = id, name = name(id), startedAt = l[1].toLong(), distanceM = l[2].toDouble(),
+            durationMs = l[3].toLong(), points = l[4].toInt(), movingMs = l[5].toLong(),
+            ascent = l[6].toDouble(), maxSpeed = l[7].toDouble(), maxAlt = l[8].toDouble(),
+            hasTime = l[9].toBoolean(), bestKmMs = l[10].toLong(), bestMiMs = l[11].toLong(),
+            shape = if (l[12].isBlank()) emptyList() else l[12].split(" ").map { it.toFloat() }
+        )
+    } catch (_: Exception) {
+        null
     }
 
     companion object {

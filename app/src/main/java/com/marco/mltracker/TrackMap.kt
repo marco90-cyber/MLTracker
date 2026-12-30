@@ -303,6 +303,35 @@ private fun coloredRuns(
     return out
 }
 
+private fun trackLine(pts: List<GeoPoint>, color: Int, width: Float): Polyline {
+    val l = Polyline()
+    l.setPoints(pts)
+    l.outlinePaint.color = color
+    l.outlinePaint.strokeWidth = width
+    l.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+    l.setOnClickListener { _, _, _ -> false }
+    return l
+}
+
+/** Le linee della traccia. Con lo slider ([doneIndex]) la parte già fatta è a colori, il resto sbiadito. */
+private fun trackLines(
+    points: List<TrackPoint>, values: FloatArray, range: Pair<Float, Float>?, mode: String,
+    color: Int, width: Float, doneIndex: Int
+): List<Polyline> {
+    val out = ArrayList<Polyline>()
+    val done = if (doneIndex in points.indices) points.subList(0, doneIndex + 1) else points
+    if (doneIndex in 0 until points.size - 1) {
+        for (seg in drawSegments(points.subList(doneIndex, points.size)))
+            if (seg.size >= 2) out.add(trackLine(seg, Color.parseColor("#80909090"), width))
+    }
+    if (range != null) {
+        for (run in coloredRuns(done, values, mode, range.first, range.second)) out.add(trackLine(run.pts, run.color, width))
+    } else {
+        for (seg in drawSegments(done)) if (seg.size >= 2) out.add(trackLine(seg, color, width))
+    }
+    return out
+}
+
 /** Legenda dei colori; un tocco passa al modo successivo. */
 @Composable
 private fun ColorLegend(
@@ -361,6 +390,12 @@ fun TrackMap(
     fitTrack: Boolean = false,
     showEnds: Boolean = false,
     scaleBar: Boolean = false,
+    /** Quanto alzare la scala dal bordo in basso (dp), se un pannello copre la mappa. */
+    scaleBottom: Int = 12,
+    /** Traccia che sta crescendo: il disegno si aggiorna a gruppi di punti, per restare fluido. */
+    live: Boolean = false,
+    /** Quando cambia, la traccia viene inquadrata di nuovo (es. mappa ingrandita). */
+    fitKey: Int = 0,
     imperial: Boolean = false,
     trackColor: String = "blue",
     trackWidth: Int = 5,
@@ -412,10 +447,23 @@ fun TrackMap(
     }
 
     // velocità dei punti: si ricalcola solo quando la traccia cambia
-    val speeds = remember(version, points.size, colorBy) { pointValues(points, colorBy) }
+    val batch = if (!live || points.size < 600) 1 else if (points.size < 3000) 5 else 20
+    val lineN = points.size / batch * batch
+    val lineKey = if (live) points.firstOrNull()?.t ?: 0L else System.identityHashCode(points).toLong()
+    val speeds = remember(lineKey, lineN, colorBy) {
+        pointValues(if (lineN == points.size) points else points.subList(0, lineN), colorBy)
+    }
     val range = remember(speeds, colorBy) { if (speeds.isEmpty()) null else valueRange(speeds, colorBy) }
 
+    val lines = remember(lineKey, lineN, range, colorBy, trackColor, trackWidth, doneIndex) {
+        trackLines(
+            if (lineN == points.size) points else points.subList(0, lineN),
+            speeds, range, colorBy, trackColorInt(trackColor), trackWidth * density, doneIndex
+        )
+    }
+
     val fitted = remember { booleanArrayOf(false) }
+    val lastFit = remember { intArrayOf(fitKey) }
     val zoomed = remember { booleanArrayOf(false) }
     val fittedGuide = remember { longArrayOf(0L) }
 
@@ -475,38 +523,14 @@ fun TrackMap(
                 g.outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(18f * density, 10f * density), 0f)
                 m.overlays.add(g)
             }
-            // con lo slider: la parte già fatta a colori, il resto sbiadito
-            val done = if (doneIndex in 0 until points.size) points.subList(0, doneIndex + 1) else points
-            if (doneIndex in 0 until points.size - 1) {
-                for (seg in drawSegments(points.subList(doneIndex, points.size))) {
-                    if (seg.size < 2) continue
-                    val rest = Polyline()
-                    rest.setPoints(seg)
-                    rest.outlinePaint.color = Color.parseColor("#80909090")
-                    rest.outlinePaint.strokeWidth = trackWidth * density
-                    rest.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                    rest.setOnClickListener { _, _, _ -> false }
-                    m.overlays.add(rest)
+            for (l in lines) m.overlays.add(l)
+            // gli ultimi punti, non ancora nel disegno a gruppi
+            if (lineN < points.size && lineN > 0) {
+                for (seg in drawSegments(points.subList(lineN - 1, points.size))) {
+                    if (seg.size >= 2) m.overlays.add(
+                        trackLine(seg, lines.lastOrNull()?.outlinePaint?.color ?: trackColorInt(trackColor), trackWidth * density)
+                    )
                 }
-            }
-            if (range != null) {
-                for (run in coloredRuns(done, speeds, colorBy, range.first, range.second)) {
-                    val line = Polyline()
-                    line.setPoints(run.pts)
-                    line.outlinePaint.color = run.color
-                    line.outlinePaint.strokeWidth = trackWidth * density
-                    line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                    line.setOnClickListener { _, _, _ -> false }
-                    m.overlays.add(line)
-                }
-            } else for (seg in drawSegments(done)) {
-                if (seg.size < 2) continue
-                val line = Polyline()
-                line.setPoints(seg)
-                line.outlinePaint.color = trackColorInt(trackColor)
-                line.outlinePaint.strokeWidth = trackWidth * density
-                line.outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                m.overlays.add(line)
             }
             if (showEnds && points.isNotEmpty()) {
                 val s = Marker(m)
@@ -556,7 +580,7 @@ fun TrackMap(
             if (scaleBar) {
                 val sb = ScaleBarOverlay(m)
                 sb.setAlignBottom(true)
-                sb.setScaleBarOffset((12 * density).toInt(), (12 * density).toInt())
+                sb.setScaleBarOffset((12 * density).toInt(), (scaleBottom * density).toInt())
                 sb.setUnitsOfMeasure(
                     if (imperial) ScaleBarOverlay.UnitsOfMeasure.imperial else ScaleBarOverlay.UnitsOfMeasure.metric
                 )
@@ -571,6 +595,14 @@ fun TrackMap(
                     try { m.zoomToBoundingBox(box, false, (48 * density).toInt()) } catch (_: Exception) {}
                 }
                 if (m.width > 0 && m.height > 0) doFit() else m.addOnFirstLayoutListener { _, _, _, _, _ -> doFit() }
+            }
+            if (fitTrack && fitKey != lastFit[0] && points.isNotEmpty()) {
+                lastFit[0] = fitKey
+                val box = BoundingBox.fromGeoPoints(points.map { GeoPoint(it.lat, it.lon) })
+                // un attimo dopo: prima la mappa deve prendere la nuova misura
+                m.postDelayed({
+                    try { m.zoomToBoundingBox(box, false, (48 * density).toInt()) } catch (_: Exception) {}
+                }, 150)
             }
             if (guide.isNotEmpty() && guideKey != fittedGuide[0]) {
                 fittedGuide[0] = guideKey

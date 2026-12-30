@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Icone disegnate a mano (Material "core" non ha grafico, livelli, mirino o REC). */
-enum class Glyph { STATS, LAYERS, PIN_PLUS, LOCATE, REC, STOP, PAUSE, PLAY, DOWNLOAD }
+enum class Glyph { STATS, LAYERS, PIN_PLUS, LOCATE, REC, STOP, PAUSE, PLAY, DOWNLOAD, SORT, EXPAND, COLLAPSE }
 
 @Composable
 fun GlyphIcon(kind: Glyph, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current, size: Dp = 24.dp) {
@@ -81,6 +81,21 @@ fun GlyphIcon(kind: Glyph, modifier: Modifier = Modifier, tint: Color = LocalCon
                 drawLine(tint, Offset(c.x, w * 0.80f), Offset(c.x, w * 0.96f), strokeWidth = sw, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.04f, c.y), Offset(w * 0.20f, c.y), strokeWidth = sw, cap = StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.80f, c.y), Offset(w * 0.96f, c.y), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+            Glyph.SORT -> {
+                for ((y, x) in listOf(0.24f to 0.88f, 0.5f to 0.66f, 0.76f to 0.44f))
+                    drawLine(tint, Offset(w * 0.12f, w * y), Offset(w * x, w * y), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+            Glyph.EXPAND, Glyph.COLLAPSE -> {
+                // quattro angoli: verso fuori (ingrandisci) o verso dentro (riduci)
+                val near = if (kind == Glyph.EXPAND) 0.14f else 0.38f
+                val far = if (kind == Glyph.EXPAND) 0.38f else 0.14f
+                for (sx in 0..1) for (sy in 0..1) {
+                    fun x(v: Float) = w * (if (sx == 0) v else 1f - v)
+                    fun y(v: Float) = w * (if (sy == 0) v else 1f - v)
+                    val p = Path().apply { moveTo(x(far), y(near)); lineTo(x(near), y(near)); lineTo(x(near), y(far)) }
+                    drawPath(p, tint, style = line)
+                }
             }
             Glyph.REC -> drawCircle(tint, radius = w * 0.34f, center = Offset(w / 2, w / 2))
             Glyph.STOP -> drawRoundRect(tint, Offset(w * 0.2f, w * 0.2f), Size(w * 0.6f, w * 0.6f), CornerRadius(w * 0.08f))

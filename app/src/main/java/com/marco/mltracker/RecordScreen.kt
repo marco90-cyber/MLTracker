@@ -14,12 +14,30 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,20 +52,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -186,9 +198,7 @@ fun RecordScreen(
     var showPoi by remember { mutableStateOf(false) }
     var poiVersion by remember { mutableIntStateOf(0) }
     var layersOpen by remember { mutableStateOf(false) }
-    var moreOpen by remember { mutableStateOf(false) }
-    var showStats by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(false) }
     var gpsInfo by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     var mapRef by remember { mutableStateOf<MapView?>(null) }
@@ -227,8 +237,9 @@ fun RecordScreen(
     val gps by rememberIdleGps(enabled = idle, granted = granted)
     val loc = gps.loc
 
-    val points = remember(snap.version) { RecState.snapshotPoints() }
-    val stats = remember(snap.version) { Stats.compute(points) }
+    // si rilegge solo quando arriva un punto nuovo, non a ogni segnale GPS
+    val points = remember(snap.pointsVersion, snap.trackId) { RecState.snapshotPoints() }
+    val stats = remember(snap.pointsVersion, snap.trackId) { RecState.stats() }
     val pois = remember(snap.trackId, poiVersion) { if (snap.trackId != 0L) store.pois(snap.trackId) else emptyList() }
 
     // traccia salvata che sto seguendo
@@ -244,16 +255,11 @@ fun RecordScreen(
     val myLon = if (idle) loc?.longitude ?: Double.NaN else snap.lastLon
     val fix = remember(guide, myLat, myLon) { guide?.locate(myLat, myLon) }
     val offRoute = fix != null && fix.offM > prefs.offRouteM && fix.remainingM > 30.0
+    // mentre registro avvisa il servizio (anche a schermo spento); qui solo se seguo senza registrare
     LaunchedEffect(offRoute) {
-        if (offRoute) {
+        if (offRoute && idle) {
             Toast.makeText(ctx, "Sei fuori percorso", Toast.LENGTH_SHORT).show()
-            try {
-                @Suppress("DEPRECATION")
-                val vib = ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-                if (Build.VERSION.SDK_INT >= 26)
-                    vib?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300), -1))
-                else @Suppress("DEPRECATION") vib?.vibrate(longArrayOf(0, 300, 150, 300), -1)
-            } catch (_: Exception) {}
+            vibrateAlert(ctx)
         }
     }
 
@@ -272,33 +278,50 @@ fun RecordScreen(
     val satsUsed = if (idle) gps.used else snap.satsUsed
     val satsTotal = if (idle) gps.total else snap.satsTotal
 
-    Column(Modifier.fillMaxSize()) {
+    val conf = LocalConfiguration.current
+    val density = LocalDensity.current
+    val wide = conf.screenWidthDp > conf.screenHeightDp // telefono di traverso o tablet: pannello di lato
+    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var panelPx by remember { mutableIntStateOf(0) }
+    val mapBottom = if (wide) 0.dp else (with(density) { panelPx.toDp() } - PANEL_CORNER).coerceAtLeast(0.dp)
+    val autoPaused = snap.status == RecStatus.RECORDING && snap.resumedAt == 0L
 
-        // ---------------------------------------------------------------- barra in alto
-        Surface(color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
-            Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = cs.onPrimaryContainer) }
-                OutlinedButton(
-                    onClick = { showStats = !showStats },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onPrimaryContainer),
-                    border = BorderStroke(1.dp, cs.onPrimaryContainer.copy(alpha = 0.6f)),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(40.dp)
-                ) {
-                    GlyphIcon(Glyph.STATS, tint = cs.onPrimaryContainer, size = 18.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("STATISTICHE", fontSize = 12.sp, letterSpacing = 0.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
+    Box(Modifier.fillMaxSize().background(cs.surface)) {
+
+        // ---------------------------------------------------------------- mappa a tutto schermo
+        TrackMap(
+            modifier = Modifier.fillMaxSize().padding(bottom = mapBottom),
+            style = prefs.mapStyle,
+            points = points,
+            pois = pois,
+            version = snap.pointsVersion,
+            myLat = myLat, myLon = myLon,
+            follow = follow, rotate = prefs.rotateMap, bearing = bearing,
+            scaleBar = true, scaleBottom = if (wide) 12 else 12 + PANEL_CORNER.value.toInt(),
+            imperial = prefs.units == "imperial", live = true,
+            trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
+            colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
+            night = rememberNightMap(prefs), nightMethod = prefs.nightMethod,
+            guide = guideTrack?.points ?: emptyList(), guideKey = guideTrack?.id ?: 0L,
+            legendTop = statusBar + 64.dp + (if (guideTrack != null) 68.dp else 0.dp),
+            onMapReady = { mapRef = it },
+            onUserMoved = { follow = false; touchTick++ }
+        )
+        // velo dietro ora e batteria, per leggerle sopra la mappa
+        Box(
+            Modifier.fillMaxWidth().height(statusBar + 20.dp)
+                .background(Brush.verticalGradient(listOf(cs.surface.copy(alpha = 0.85f), Color.Transparent)))
+        )
+
+        // ---------------------------------------------------------------- tasti in alto
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MapButton("Menu", onMenu) { Icon(Icons.Filled.Menu, contentDescription = null) }
+                Spacer(Modifier.width(8.dp))
+                GpsChip(fixAt, satsUsed, satsTotal, accuracy, prefs.units) { gpsInfo = true }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = {
-                    if (idle) Toast.makeText(ctx, "Avvia la registrazione per aggiungere un punto", Toast.LENGTH_SHORT).show()
-                    else showPoi = true
-                }) { GlyphIcon(Glyph.PIN_PLUS, tint = cs.onPrimaryContainer) }
                 Box {
-                    IconButton(onClick = { layersOpen = true }) { GlyphIcon(Glyph.LAYERS, tint = cs.onPrimaryContainer) }
+                    MapButton("Tipo di mappa", { layersOpen = true }) { GlyphIcon(Glyph.LAYERS, tint = cs.onSurface) }
                     DropdownMenu(expanded = layersOpen, onDismissRequest = { layersOpen = false }) {
                         for ((key, label) in MAP_STYLES) {
                             DropdownMenuItem(
@@ -308,185 +331,172 @@ fun RecordScreen(
                         }
                     }
                 }
-                Box {
-                    IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Altro", tint = cs.onPrimaryContainer) }
-                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        DropdownMenuItem(text = { Text("Tracce") }, onClick = { moreOpen = false; onTracks() })
-                        DropdownMenuItem(text = { Text("Impostazioni") }, onClick = { moreOpen = false; onSettings() })
-                    }
-                }
             }
-        }
-
-        // ---------------------------------------------------------------- mappa
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            TrackMap(
-                modifier = Modifier.fillMaxSize(),
-                style = prefs.mapStyle,
-                points = points,
-                pois = pois,
-                version = snap.version,
-                myLat = myLat, myLon = myLon,
-                follow = follow, rotate = prefs.rotateMap, bearing = bearing,
-                scaleBar = true, imperial = prefs.units == "imperial",
-                trackColor = prefs.trackColor, trackWidth = prefs.trackWidth,
-                colorBy = prefs.colorBy, units = prefs.units, onLegendClick = { prefs.cycleColorBy() },
-                night = rememberNightMap(prefs), nightMethod = prefs.nightMethod,
-                guide = guideTrack?.points ?: emptyList(), guideKey = guideTrack?.id ?: 0L,
-                legendTop = if (guideTrack != null) 64.dp else 0.dp,
-                onMapReady = { mapRef = it },
-                onUserMoved = { follow = false; touchTick++ }
-            )
-
             // banner "segui traccia"
             val gt = guideTrack
             if (gt != null) {
                 val arrived = fix != null && fix.remainingM <= 30.0
                 Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = if (offRoute) cs.errorContainer else cs.secondaryContainer,
                     contentColor = if (offRoute) cs.onErrorContainer else cs.onSecondaryContainer,
                     shadowElevation = 4.dp
                 ) {
-                    Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(gt.name, fontWeight = FontWeight.Medium, maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(gt.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 when {
-                                    fix == null -> "In attesa della posizione… · ${Format.distance(gt.points.let { FollowGuide(it).totalM }, prefs.units)}"
+                                    fix == null -> "In attesa della posizione… · ${Format.distance(guide?.totalM ?: 0.0, prefs.units)}"
                                     arrived -> "Arrivato!"
                                     offRoute -> "Fuori percorso di ${Format.length(fix.offM, prefs.units)} · restano ${Format.distance(fix.remainingM, prefs.units)}"
                                     else -> "Sul percorso · restano ${Format.distance(fix.remainingM, prefs.units)}"
                                 },
-                                fontSize = 13.sp
+                                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { prefs.updateFollowId(0L) }) { Text("✕", fontSize = 18.sp) }
-                    }
-                }
-            }
-
-            // zoom e mirino
-            if (controlsVisible) Column(
-                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (prefs.showZoom) {
-                    MapButton(onClick = { mapRef?.controller?.zoomIn(); touchTick++ }) {
-                        Text("+", fontSize = 26.sp, fontWeight = FontWeight.Medium)
-                    }
-                    MapButton(onClick = { mapRef?.controller?.zoomOut(); touchTick++ }) {
-                        Text("−", fontSize = 26.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                if (prefs.showLocate) {
-                    MapButton(onClick = {
-                        follow = true
-                        touchTick++
-                        if (!myLat.isNaN() && !myLon.isNaN()) mapRef?.controller?.animateTo(GeoPoint(myLat, myLon))
-                    }) { GlyphIcon(Glyph.LOCATE, tint = if (follow) cs.primary else cs.onSurface, size = 26.dp) }
-                }
-            }
-
-            // pulsanti di registrazione
-            Column(
-                Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                when (snap.status) {
-                    RecStatus.IDLE -> RecFab(Glyph.REC) { requestAndStart() }
-                    RecStatus.RECORDING -> {
-                        MapButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_PAUSE) }) {
-                            GlyphIcon(Glyph.PAUSE, tint = cs.onSurface, size = 26.dp)
+                        IconButton(onClick = { prefs.updateFollowId(0L) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Smetti di seguire")
                         }
-                        RecFab(Glyph.STOP) { confirmStop = true }
-                    }
-                    RecStatus.PAUSED -> {
-                        MapButton(onClick = { RecordingService.send(ctx, RecordingService.ACTION_RESUME) }) {
-                            GlyphIcon(Glyph.PLAY, tint = cs.onSurface, size = 26.dp)
-                        }
-                        RecFab(Glyph.STOP) { confirmStop = true }
                     }
                 }
-            }
-
-            // statistiche in tempo reale
-            if (showStats) {
-                LiveStats(snap, stats, prefs, Modifier.align(Alignment.TopCenter).padding(12.dp))
             }
         }
 
-        // ---------------------------------------------------------------- pannello in basso
-        Surface(color = cs.surfaceContainer, tonalElevation = 2.dp) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { expanded = !expanded }) {
-                        Icon(
-                            if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
-                            contentDescription = if (expanded) "Comprimi" else "Espandi"
+        // ---------------------------------------------------------------- zoom e mirino
+        if (controlsVisible) Column(
+            Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = if (wide) 0.dp else mapBottom + PANEL_CORNER + 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (prefs.showZoom) {
+                MapButton("Ingrandisci", { mapRef?.controller?.zoomIn(); touchTick++ }) {
+                    Text("+", fontSize = 28.sp, fontWeight = FontWeight.Medium)
+                }
+                MapButton("Rimpicciolisci", { mapRef?.controller?.zoomOut(); touchTick++ }) {
+                    Text("−", fontSize = 28.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            if (prefs.showLocate) {
+                MapButton("La mia posizione", {
+                    follow = true
+                    touchTick++
+                    if (!myLat.isNaN() && !myLon.isNaN()) mapRef?.controller?.animateTo(GeoPoint(myLat, myLon))
+                }) { GlyphIcon(Glyph.LOCATE, tint = if (follow) cs.primary else cs.onSurface, size = 28.dp) }
+            }
+        }
+
+        // ---------------------------------------------------------------- pannello
+        Surface(
+            modifier = Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter)
+                .then(if (wide) Modifier.padding(start = 12.dp).width(380.dp) else Modifier.fillMaxWidth())
+                .onSizeChanged { panelPx = it.height },
+            shape = RoundedCornerShape(topStart = PANEL_CORNER, topEnd = PANEL_CORNER),
+            color = cs.surfaceContainerLow,
+            contentColor = cs.onSurface,
+            shadowElevation = 12.dp
+        ) {
+            Column(Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
+                // maniglia: si tocca o si trascina
+                if (prefs.showPanel) Box(
+                    Modifier.fillMaxWidth().height(28.dp)
+                        .pointerInput(Unit) {
+                            var dy = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f },
+                                onDragEnd = { if (dy < -24f) expanded = true else if (dy > 24f) expanded = false }
+                            ) { ch, d -> ch.consume(); dy += d }
+                        }
+                        .clickable(onClickLabel = if (expanded) "Mostra meno dati" else "Mostra tutti i dati") { expanded = !expanded },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(width = 40.dp, height = 5.dp).background(cs.outline, CircleShape))
+                } else Spacer(Modifier.height(16.dp))
+
+                if (!idle) {
+                    val paused = snap.status == RecStatus.PAUSED || autoPaused
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).background(if (paused) cs.outline else RecRed, CircleShape))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (autoPaused) "Pausa automatica" else if (paused) "In pausa" else "Registrazione in corso",
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
-                    GpsChip(fixAt, satsUsed, satsTotal) { gpsInfo = true }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onTracks) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Tracce") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Impostazioni") }
+                    Spacer(Modifier.height(4.dp))
                 }
-                if (expanded && prefs.showPanel) {
+
+                if (prefs.showPanel) {
                     val sc = prefs.panelScale
-                    if (prefs.panelSpeed || prefs.panelAltitude || prefs.panelBearing) {
-                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.Bottom) {
-                            if (prefs.panelSpeed) Column(Modifier.weight(1.4f)) {
-                                Label(if (prefs.speedMode == "pace") "PASSO" else "VELOCITÀ")
-                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(Format.speedValue(speedMs, prefs.units), fontSize = (52 * sc).sp, fontWeight = FontWeight.Bold)
-                                    Text(Format.speedUnit(prefs.units), style = MaterialTheme.typography.titleMedium,
-                                        color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
-                                }
-                            }
-                            if (prefs.panelAltitude) Column(Modifier.weight(1f)) {
-                                Label("ALTITUDINE")
-                                Text(Format.altitude(altitude, prefs.units), fontSize = (22 * sc).sp,
-                                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-                            }
-                            if (prefs.panelBearing) Column(Modifier.weight(1f)) {
-                                Label("AZIMUT")
-                                Text(if (azimuth.isNaN()) "--°" else "${azimuth.toInt()}°",
-                                    fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(bottom = 8.dp))
+                    val right = buildList {
+                        if (prefs.panelDistance) add("Distanza" to Format.distance(stats.distanceM, prefs.units))
+                        if (prefs.panelTime) add("Tempo" to Format.duration(elapsedNow))
+                    }
+                    if (prefs.panelSpeed) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1.15f)) {
+                            Metric((if (prefs.speedMode == "pace") "Passo" else "Velocità") + " · " + Format.speedUnit(prefs.units),
+                                Format.speedValue(speedMs, prefs.units), 56 * sc, FontWeight.Bold)
+                        }
+                        if (right.isNotEmpty()) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((l, v) in right) Metric(l, v, 26 * sc)
+                        }
+                    } else if (right.isNotEmpty()) Row(Modifier.fillMaxWidth()) {
+                        for ((l, v) in right) Column(Modifier.weight(1f)) { Metric(l, v, 32 * sc, FontWeight.Bold) }
+                    }
+
+                    AnimatedVisibility(expanded) {
+                        val u = prefs.units
+                        val more = buildList {
+                            if (prefs.panelAltitude) add("Altitudine" to Format.altitude(altitude, u))
+                            if (prefs.panelAvg || !idle) add("Vel. media" to if (stats.hasTime) Format.speed(stats.avgSpeed, u) else "–")
+                            if (prefs.panelBearing) add("Azimut" to if (azimuth.isNaN()) "–" else "${azimuth.toInt()}°")
+                            if (!idle) {
+                                add("Vel. massima" to if (stats.hasTime) Format.speed(stats.maxSpeed, u) else "–")
+                                add("In movimento" to if (stats.hasTime) Format.duration(stats.movingMs) else "–")
+                                add("Media in mov." to if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "–")
+                                add("Salita" to Format.length(stats.ascent, u))
+                                add("Discesa" to Format.length(stats.descent, u))
+                                add("Quota max" to Format.altitude(stats.maxAlt, u))
                             }
                         }
-                    }
-                    if (prefs.panelDistance || prefs.panelTime || prefs.panelAvg) {
-                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
-                            if (prefs.panelDistance) Column(Modifier.weight(1f)) {
-                                Label("DISTANZA")
-                                Text(Format.distance(stats.distanceM, prefs.units), fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .heightIn(max = (conf.screenHeightDp * if (wide) 0.30f else 0.36f).dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(color = cs.outlineVariant)
+                            for (row in more.chunked(3)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for ((l, v) in row) Column(Modifier.weight(1f)) { Metric(l, v, 18 * sc) }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            if (prefs.panelTime) Column(Modifier.weight(1f)) {
-                                Label("TEMPO")
-                                Text(Format.duration(elapsedNow), fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (prefs.panelAvg) Column(Modifier.weight(1f)) {
-                                Label("MEDIA")
-                                Text(if (stats.hasTime) Format.speed(stats.avgSpeed, prefs.units) else "–",
-                                    fontSize = (22 * sc).sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            if (prefs.panelCoords) Metric("Coordinate", if (myLat.isNaN()) "–" else Format.coords(myLat, myLon), 16 * sc)
                         }
                     }
-                    if (prefs.panelCoords) {
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outlineVariant)
-                        Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlyphIcon(Glyph.LOCATE, tint = cs.onSurfaceVariant, size = 18.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                if (myLat.isNaN()) "-- , --" else Format.coords(myLat, myLon),
-                                style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant
-                            )
+                }
+
+                // ---------------------------------------------------------------- comandi
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (snap.status) {
+                        RecStatus.IDLE -> PanelAction("Tracce", onTracks) { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) }
+                        RecStatus.RECORDING -> PanelAction("Pausa", { RecordingService.send(ctx, RecordingService.ACTION_PAUSE) }) {
+                            GlyphIcon(Glyph.PAUSE, size = 26.dp)
+                        }
+                        RecStatus.PAUSED -> PanelAction("Riprendi", { RecordingService.send(ctx, RecordingService.ACTION_RESUME) }, strong = true) {
+                            GlyphIcon(Glyph.PLAY, size = 26.dp)
                         }
                     }
+                    RecFab(if (idle) Glyph.REC else Glyph.STOP, if (idle) "Avvia la registrazione" else "Termina la registrazione") {
+                        if (idle) requestAndStart() else confirmStop = true
+                    }
+                    if (idle) PanelAction("Impostazioni", onSettings) { Icon(Icons.Filled.Settings, contentDescription = null) }
+                    else PanelAction("Punto", { showPoi = true }) { GlyphIcon(Glyph.PIN_PLUS, size = 26.dp) }
                 }
             }
         }
@@ -561,98 +571,70 @@ fun RecordScreen(
     }
 }
 
+/** Raggio degli angoli del pannello: la mappa ci passa sotto. */
+private val PANEL_CORNER = 28.dp
+
+/** Etichetta e numero, con il numero ben leggibile anche al sole. */
 @Composable
-private fun Label(text: String) {
-    Text(text, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp,
+private fun Metric(label: String, value: String, size: Float, weight: FontWeight = FontWeight.SemiBold) {
+    Text(label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(value, fontSize = size.sp, lineHeight = (size * 1.12f).sp, fontWeight = weight, maxLines = 1, softWrap = false)
 }
 
-/** Tasto tondo sopra la mappa. */
+/** Tasto del pannello: cerchio con icona e nome sotto. */
 @Composable
-private fun MapButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 4.dp,
-        modifier = Modifier.size(48.dp)
-    ) { Box(contentAlignment = Alignment.Center) { content() } }
+private fun PanelAction(label: String, onClick: () -> Unit, strong: Boolean = false, icon: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = if (strong) cs.primary else cs.secondaryContainer,
+            contentColor = if (strong) cs.onPrimary else cs.onSecondaryContainer,
+            modifier = Modifier.size(56.dp).semantics { contentDescription = label }
+        ) { Box(contentAlignment = Alignment.Center) { icon() } }
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
 }
 
 /** Tasto rosso grande: REC o Stop. */
 @Composable
-private fun RecFab(kind: Glyph, onClick: () -> Unit) {
+private fun RecFab(kind: Glyph, description: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = RecRed,
         shadowElevation = 6.dp,
-        modifier = Modifier.size(64.dp)
-    ) { Box(contentAlignment = Alignment.Center) { GlyphIcon(kind, tint = Color.White, size = 36.dp) } }
+        modifier = Modifier.size(80.dp).semantics { contentDescription = description }
+    ) { Box(contentAlignment = Alignment.Center) { GlyphIcon(kind, tint = Color.White, size = 42.dp) } }
 }
 
-/** Pillola con lo stato del segnale: FIX / NESSUN FIX e satelliti in uso su visibili. */
+/** Pillola con lo stato del segnale: precisione e satelliti in uso su visibili. */
 @Composable
-private fun GpsChip(fixAt: Long, used: Int, total: Int, onClick: () -> Unit) {
+private fun GpsChip(fixAt: Long, used: Int, total: Int, accuracy: Float, units: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
     val now by produceState(System.currentTimeMillis()) {
         while (true) { value = System.currentTimeMillis(); delay(1000) }
     }
     val fix = fixAt > 0 && now - fixAt < 15000
-    val color = if (fix) Color(0xFF43A047) else Color(0xFFFB8C00)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.7f))
+        color = cs.surfaceContainerHigh,
+        contentColor = cs.onSurface,
+        shadowElevation = 4.dp,
+        modifier = Modifier.height(52.dp)
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (fix) "FIX" else "NESSUN FIX", color = color, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(12.dp).background(if (fix) Color(0xFF43A047) else Color(0xFFFB8C00), CircleShape))
             Spacer(Modifier.width(10.dp))
-            Text("$used/$total", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (!fix) "Cerco il GPS" else if (accuracy >= 0) "±" + Format.length(accuracy.toDouble(), units) else "GPS attivo",
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+            )
             Spacer(Modifier.width(8.dp))
-            Icon(Icons.Filled.Info, contentDescription = "Dettagli", tint = color, modifier = Modifier.size(18.dp))
+            Text("$used/$total", fontSize = 14.sp, color = cs.onSurfaceVariant, maxLines = 1)
         }
-    }
-}
-
-/** Riquadro "Statistiche" sopra la mappa, aggiornato mentre registri. */
-@Composable
-private fun LiveStats(snap: RecSnapshot, stats: TrackStats, prefs: AppPrefs, modifier: Modifier) {
-    val elapsed by produceState(snap.elapsedMs(), snap.status, snap.accumMs, snap.resumedAt) {
-        while (true) { value = snap.elapsedMs(); delay(500) }
-    }
-    val u = prefs.units
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Cell("Distanza", Format.distance(stats.distanceM, u))
-                Cell("Tempo", Format.duration(elapsed))
-                Cell("In movimento", if (stats.hasTime) Format.duration(stats.movingMs) else "–")
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Cell("Vel. max", if (stats.hasTime) Format.speed(stats.maxSpeed, u) else "–")
-                Cell("Vel. media", if (stats.hasTime) Format.speed(stats.avgSpeed, u) else "–")
-                Cell("Media mov.", if (stats.hasTime) Format.speed(stats.avgMovingSpeed, u) else "–")
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Cell("Quota min", Format.altitude(stats.minAlt, u))
-                Cell("Quota max", Format.altitude(stats.maxAlt, u))
-                Cell("Salita / discesa", Format.length(stats.ascent, u) + " / " + Format.length(stats.descent, u))
-            }
-        }
-    }
-}
-
-@Composable
-private fun Cell(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
 }

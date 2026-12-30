@@ -79,6 +79,27 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
     var detailId by remember { mutableStateOf<Long?>(null) }
     var listVersion by remember { mutableIntStateOf(0) }
 
+    var summaryFrom by remember { mutableIntStateOf(0) }
+    val tracksUi = remember { TracksUi() }
+
+    // se Android aveva chiuso l'app durante una registrazione, si continua la stessa traccia
+    LaunchedEffect(Unit) {
+        val ses = RecSession.load(ctx)
+        val allowed = androidx.core.content.ContextCompat.checkSelfPermission(
+            ctx, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (ses != null && allowed && RecState.state.value.status == RecStatus.IDLE && store.exists(ses.trackId)) {
+            try {
+                RecordingService.send(ctx, RecordingService.ACTION_RECOVER)
+                Toast.makeText(
+                    ctx,
+                    if (ses.paused || ses.stale) "Registrazione ritrovata: è in pausa" else "Registrazione ripresa da dove si era interrotta",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (_: Exception) {}
+        }
+    }
+
     // file ricevuto da un'altra app
     LaunchedEffect(incoming) {
         if (incoming != null) {
@@ -104,7 +125,7 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
     }
 
     BackHandler(enabled = detailId != null) { detailId = null }
-    BackHandler(enabled = detailId == null && tab != 0) { tab = 0 }
+    BackHandler(enabled = detailId == null && tab != 0) { tab = if (tab == 3) summaryFrom else 0 }
 
     if (!prefs.onboarded) {
         WelcomeScreen(prefs)
@@ -141,6 +162,13 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 NavigationDrawerItem(
+                    label = { Text("Riepilogo") },
+                    icon = { GlyphIcon(Glyph.STATS) },
+                    selected = tab == 3 && detailId == null,
+                    onClick = { summaryFrom = 0; tab = 3; detailId = null; listVersion++; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
                     label = { Text("Impostazioni") },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     selected = tab == 2 && detailId == null,
@@ -167,9 +195,15 @@ private fun MLTrackerApp(incoming: android.net.Uri?, onIncomingHandled: () -> Un
                     onSettings = { tab = 2 }
                 )
                 1 -> TracksScreen(
-                    prefs = prefs, store = store, listVersion = listVersion,
+                    prefs = prefs, store = store, ui = tracksUi, listVersion = listVersion,
                     onBack = { tab = 0 },
                     onChanged = { listVersion++ },
+                    onSummary = { summaryFrom = 1; tab = 3 },
+                    onOpen = { detailId = it }
+                )
+                3 -> SummaryScreen(
+                    prefs = prefs, store = store, listVersion = listVersion,
+                    onBack = { tab = summaryFrom },
                     onOpen = { detailId = it }
                 )
                 else -> SettingsScreen(prefs, onBack = { tab = 0 })
